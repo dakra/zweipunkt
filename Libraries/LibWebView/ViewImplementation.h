@@ -1115,6 +1115,8 @@ protected:
 
     struct PendingContextMenu;
     void send_context_menu_request(ContextMenuRequest, Gfx::IntPoint content_position, Optional<String> const& selected_text = {}, Optional<Web::PageId> selection_page = {});
+    // The MIME type of the image that the context menu is for, if it is known.
+    Optional<String> context_menu_image_mime_type() const;
     void handle_external_url(URL::URL, URL::Origin, bool has_transient_activation);
     void handle_external_url_from_user_input(URL::URL const&);
     void complete_external_url_request();

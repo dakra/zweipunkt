@@ -6474,6 +6474,13 @@ void ViewImplementation::send_context_menu_request(ContextMenuRequest request, G
     did_request_context_menu(move(request));
 }
 
+Optional<String> ViewImplementation::context_menu_image_mime_type() const
+{
+    if (!m_pending_context_menu || !m_pending_context_menu->resource.has_value())
+        return {};
+    return m_pending_context_menu->resource->image_mime_type;
+}
+
 void ViewImplementation::inspect_context_menu_element()
 {
     if (m_inspect_element_hit_test_pending)
