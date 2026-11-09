@@ -200,6 +200,7 @@ if (NOT WIN32)
         TestPickers.cpp
         TestCrashOverlay.cpp
         TestCrashReportSubmission.cpp
+        TestEmacsProtocol.cpp
         TestExtensionCommands.cpp
         TestExtensionIdentity.cpp
         TestExternalURLNavigation.cpp
