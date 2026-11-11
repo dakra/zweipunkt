@@ -27,6 +27,7 @@ struct WEBVIEW_API BrowserArguments {
     bool hide_status_line { false };
     Optional<StringView> emacs_socket_path;
     Optional<StringView> emacs_log_path;
+    Optional<size_t> emacs_maximum_views;
     Optional<u32> screenshot_delay;
     Optional<StringView> screenshot_path;
     bool new_window { false };
