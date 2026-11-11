@@ -130,9 +130,9 @@ static JsonObject parse_json(StringView json, StringView name)
     return move(parsed_tree.release_value().as_object());
 }
 
-static Optional<LexicalPath> choose_download_destination_or_report_error(URL::URL const& url, ByteString const& suggested_filename)
+static Optional<LexicalPath> choose_download_destination_or_report_error(Optional<ViewImplementation&> view, URL::URL const& url, ByteString const& suggested_filename)
 {
-    auto destination = Application::the().default_path_for_downloaded_file(suggested_filename);
+    auto destination = Application::the().default_path_for_downloaded_file(suggested_filename, view.ptr());
     if (destination.is_error()) {
         if (!destination.error().is_errno() || destination.error().code() != ECANCELED)
             Application::the().display_error_dialog(ByteString::formatted("Unable to download {}: {}", url, destination.error()));
@@ -156,7 +156,7 @@ using DownloadBody = Variant<ReadonlyBytes, NavigationLoader::ResponseBodyForDow
 
 // https://html.spec.whatwg.org/multipage/links.html#handle-as-a-download
 // Returns whether a download adopted the response body that RequestServer holds.
-static bool handle_as_a_download(BrowsingSession& session, URL::URL const& response_url, HTTP::HeaderList const& header_list, DownloadBody const& body, Optional<ByteString> const& proposed_filename, Optional<WebContentPage::ChosenDownloadDestination> const& chosen_destination, Optional<URL::Origin> const& interface_origin, FileDownloader::MayIssueOwnRequests may_issue_own_requests, Optional<FileDownloader::RequestCredentials> retry_credentials, FileDownloader::ResponseFinished report_download_finished)
+static bool handle_as_a_download(Optional<ViewImplementation&> view, BrowsingSession& session, URL::URL const& response_url, HTTP::HeaderList const& header_list, DownloadBody const& body, Optional<ByteString> const& proposed_filename, Optional<WebContentPage::ChosenDownloadDestination> const& chosen_destination, Optional<URL::Origin> const& interface_origin, FileDownloader::MayIssueOwnRequests may_issue_own_requests, Optional<FileDownloader::RequestCredentials> retry_credentials, FileDownloader::ResponseFinished report_download_finished)
 {
     // 1. Let suggestedFilename be the result of getting the suggested filename for response.
     auto suggested_filename = Web::suggested_download_filename(response_url, header_list, proposed_filename, interface_origin);
@@ -178,7 +178,7 @@ static bool handle_as_a_download(BrowsingSession& session, URL::URL const& respo
     // NB: A download the user started from the browser's UI saves where the user chose before it was fetched.
     auto destination = chosen_destination.has_value()
         ? Optional<LexicalPath> { chosen_destination->path }
-        : choose_download_destination_or_report_error(response_url, suggested_filename);
+        : choose_download_destination_or_report_error(view, response_url, suggested_filename);
     if (!destination.has_value()) {
         report_download_finished(0, nullptr, "Download destination was not selected"sv);
         return false;
@@ -4494,7 +4494,7 @@ void WebContentPage::fetch_download(SourceOfNavigation source, Web::HTML::Serial
     auto network_loader = NetworkLoader::create(*session, view, source.may_read_local_file, move(frame));
     auto fetch_controller = WebView::fetch(*session, request, move(network_loader), FetchController::ResponseBody::LeftInRequestServer, FetchController::ManualRedirects::NotProcessed,
         {
-            .process_response = [downloader = downloader.make_weak_ptr(), pending_download_id, request, proposed_filename = move(proposed_filename), started_in_browser_ui, chosen_destination = move(chosen_destination), interface_origin = source.client_context->origin, webdriver_bidi_context = move(webdriver_bidi_context)](NonnullRefPtr<Web::Fetch::Infrastructure::Response const> response, Web::Fetch::Engine::LocalBodyPresentation body) {
+            .process_response = [downloader = downloader.make_weak_ptr(), view = view ? view->make_weak_ptr() : WeakPtr<ViewImplementation> {}, pending_download_id, request, proposed_filename = move(proposed_filename), started_in_browser_ui, chosen_destination = move(chosen_destination), interface_origin = source.client_context->origin, webdriver_bidi_context = move(webdriver_bidi_context)](NonnullRefPtr<Web::Fetch::Infrastructure::Response const> response, Web::Fetch::Engine::LocalBodyPresentation body) {
                 if (!downloader)
                     return;
                 auto pending = downloader->pending_download(pending_download_id);
@@ -4502,11 +4502,15 @@ void WebContentPage::fetch_download(SourceOfNavigation source, Web::HTML::Serial
                     return;
                 ArmedScopeGuard finish_pending = [&] { downloader->finish_pending_download(pending_download_id); };
                 auto& session = pending->session;
+                // NB: The frame can be gone by now, and its page still be open.
+                auto requesting_view = [view] {
+                    return view ? Optional<ViewImplementation&> { *view } : Optional<ViewImplementation&> {};
+                };
 
                 // 1. Handle as a download response with subject's node navigable and null.
                 if (response->is_network_error()) {
                     auto error = response->network_error_message().value_or("Network error"_string);
-                    handle_as_a_download(*session, request->url(), *HTTP::HeaderList::create(), DownloadFailure { move(error) }, proposed_filename, chosen_destination, interface_origin, FileDownloader::MayIssueOwnRequests::No, {}, [](u64, Requests::RequestTimingInfo const*, Optional<StringView>) { });
+                    handle_as_a_download(requesting_view(), *session, request->url(), *HTTP::HeaderList::create(), DownloadFailure { move(error) }, proposed_filename, chosen_destination, interface_origin, FileDownloader::MayIssueOwnRequests::No, {}, [](u64, Requests::RequestTimingInfo const*, Optional<StringView>) { });
                     return;
                 }
                 auto internal_response = response->unsafe_response();
@@ -4527,7 +4531,7 @@ void WebContentPage::fetch_download(SourceOfNavigation source, Web::HTML::Serial
                         network_transport->handle->stop();
                     }
                     if (started_in_browser_ui == StartedInBrowserUI::Yes)
-                        handle_as_a_download(*session, response_url, *header_list, ReadonlyBytes {}, proposed_filename, chosen_destination, interface_origin, FileDownloader::MayIssueOwnRequests::No, {}, move(report_download_finished));
+                        handle_as_a_download(requesting_view(), *session, response_url, *header_list, ReadonlyBytes {}, proposed_filename, chosen_destination, interface_origin, FileDownloader::MayIssueOwnRequests::No, {}, move(report_download_finished));
                     else
                         report_download_finished(0, nullptr, {});
                     return;
@@ -4553,7 +4557,7 @@ void WebContentPage::fetch_download(SourceOfNavigation source, Web::HTML::Serial
                         auto may_issue_own_requests = request->credentials_mode() == Web::Fetch::Infrastructure::Request::CredentialsMode::Include
                             ? FileDownloader::MayIssueOwnRequests::Yes
                             : FileDownloader::MayIssueOwnRequests::No;
-                        if (!handle_as_a_download(*session, response_url, *header_list, lease_body, proposed_filename, chosen_destination, interface_origin, may_issue_own_requests, retry_credentials_for(*request), move(stop_source_and_report))) {
+                        if (!handle_as_a_download(requesting_view(), *session, response_url, *header_list, lease_body, proposed_filename, chosen_destination, interface_origin, may_issue_own_requests, retry_credentials_for(*request), move(stop_source_and_report))) {
                             handle->release_transfer_lease();
                             handle->stop();
                         }
@@ -4563,13 +4567,13 @@ void WebContentPage::fetch_download(SourceOfNavigation source, Web::HTML::Serial
 
                 auto const& delivered_body = body.get<Web::Fetch::Engine::Delivered<Web::Fetch::Engine::NonNullLocalBodyHandle>>();
                 if (auto const* bytes = delivered_body.handle().get_pointer<Core::ImmutableBytes>()) {
-                    handle_as_a_download(*session, response_url, *header_list, bytes->bytes(), proposed_filename, chosen_destination, interface_origin, FileDownloader::MayIssueOwnRequests::No, {}, move(report_download_finished));
+                    handle_as_a_download(requesting_view(), *session, response_url, *header_list, bytes->bytes(), proposed_filename, chosen_destination, interface_origin, FileDownloader::MayIssueOwnRequests::No, {}, move(report_download_finished));
                     return;
                 }
                 auto const& channel = delivered_body.handle().get<NonnullRefPtr<Web::Fetch::Engine::FetchByteChannel>>();
                 auto length = internal_response->body().has_value() ? internal_response->body()->length() : Optional<u64> {};
                 finish_pending.disarm();
-                Web::Fetch::Engine::read_whole_body(Web::Fetch::Infrastructure::ResponseBody { channel, length }, [downloader, pending_download_id, response_url, header_list, proposed_filename, chosen_destination, interface_origin, report_download_finished = move(report_download_finished)](Web::Fetch::Engine::WholeBodyReadResult result) mutable {
+                Web::Fetch::Engine::read_whole_body(Web::Fetch::Infrastructure::ResponseBody { channel, length }, [downloader, requesting_view, pending_download_id, response_url, header_list, proposed_filename, chosen_destination, interface_origin, report_download_finished = move(report_download_finished)](Web::Fetch::Engine::WholeBodyReadResult result) mutable {
                     if (!downloader)
                         return;
                     auto pending = downloader->pending_download(pending_download_id);
@@ -4581,10 +4585,10 @@ void WebContentPage::fetch_download(SourceOfNavigation source, Web::HTML::Serial
                     auto& session = pending->session;
                     auto const* bytes = result.get_pointer<ByteBuffer>();
                     if (!bytes) {
-                        handle_as_a_download(*session, response_url, *header_list, DownloadFailure { "Response body could not be read"_string }, proposed_filename, chosen_destination, interface_origin, FileDownloader::MayIssueOwnRequests::No, {}, move(report_download_finished));
+                        handle_as_a_download(requesting_view(), *session, response_url, *header_list, DownloadFailure { "Response body could not be read"_string }, proposed_filename, chosen_destination, interface_origin, FileDownloader::MayIssueOwnRequests::No, {}, move(report_download_finished));
                         return;
                     }
-                    handle_as_a_download(*session, response_url, *header_list, bytes->bytes(), proposed_filename, chosen_destination, interface_origin, FileDownloader::MayIssueOwnRequests::No, {}, move(report_download_finished));
+                    handle_as_a_download(requesting_view(), *session, response_url, *header_list, bytes->bytes(), proposed_filename, chosen_destination, interface_origin, FileDownloader::MayIssueOwnRequests::No, {}, move(report_download_finished));
                 }); },
             .on_violation = [source](Web::ContentSecurityPolicy::RequestViolation violation) {
                 auto const* client = violation.reported_to.get_pointer<Web::ContentSecurityPolicy::RequestViolation::RemoteClient>();
@@ -4608,6 +4612,7 @@ void WebContentPage::handle_navigation_response_as_a_download(NavigationLoader& 
     auto header_list = response.header_list();
 
     auto response_url = response.url().value();
+    auto requesting_view = has_traversable() ? traversable().view() : Optional<ViewImplementation&> {};
     auto* bidi = WebDriverBiDi::the();
     auto report_download_finished = [weak_bidi = bidi ? bidi->make_weak_ptr() : WeakPtr<WebDriverBiDi> {}, response_end = loader.take_webdriver_bidi_response_end()](u64 decoded_size, Requests::RequestTimingInfo const* timing, Optional<StringView> error) {
         if (weak_bidi && response_end.has_value())
@@ -4640,11 +4645,11 @@ void WebContentPage::handle_navigation_response_as_a_download(NavigationLoader& 
 
     //          1. Handle as a download navigationParams's response with navigable and navigationId.
     if (auto const* bytes = navigation_params.response_body.get_pointer<ByteBuffer>()) {
-        handle_as_a_download(client().session(), response_url, *header_list, bytes->bytes(), {}, {}, loader.source_origin(), FileDownloader::MayIssueOwnRequests::Yes, {}, move(report_download_finished));
+        handle_as_a_download(requesting_view, client().session(), response_url, *header_list, bytes->bytes(), {}, {}, loader.source_origin(), FileDownloader::MayIssueOwnRequests::Yes, {}, move(report_download_finished));
         return;
     }
     if (auto body = navigation_params.service_worker_response_body) {
-        handle_as_a_download(client().session(), response_url, *header_list, body.release_nonnull(), {}, {}, loader.source_origin(), FileDownloader::MayIssueOwnRequests::Yes, {}, move(report_download_finished));
+        handle_as_a_download(requesting_view, client().session(), response_url, *header_list, body.release_nonnull(), {}, {}, loader.source_origin(), FileDownloader::MayIssueOwnRequests::Yes, {}, move(report_download_finished));
         return;
     }
 
@@ -4667,7 +4672,7 @@ void WebContentPage::handle_navigation_response_as_a_download(NavigationLoader& 
         retry_credentials = FileDownloader::RequestCredentials::Include;
 
     // NB: A download that failed before adopting the response body leaves the loader to stop it.
-    if (handle_as_a_download(client().session(), response_url, *header_list, body.release_value(), {}, {}, loader.source_origin(), FileDownloader::MayIssueOwnRequests::Yes, retry_credentials, move(stop_source_and_report)))
+    if (handle_as_a_download(requesting_view, client().session(), response_url, *header_list, body.release_value(), {}, {}, loader.source_origin(), FileDownloader::MayIssueOwnRequests::Yes, retry_credentials, move(stop_source_and_report)))
         loader.did_hand_response_body_to_a_download();
 
     //       6. Set saveExtraDocumentState to false.
