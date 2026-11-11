@@ -26,6 +26,7 @@ struct WEBVIEW_API BrowserArguments {
     Optional<double> device_pixel_ratio;
     Optional<StringView> emacs_socket_path;
     Optional<StringView> emacs_log_path;
+    Optional<size_t> emacs_maximum_views;
     Optional<u32> screenshot_delay;
     Optional<StringView> screenshot_path;
     bool new_window { false };
