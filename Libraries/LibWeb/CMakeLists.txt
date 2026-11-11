@@ -346,6 +346,7 @@ set(SOURCES
     NavigationTiming/PerformanceNavigationTiming.cpp
     NotificationsAPI/Notification.cpp
     Page/EventHandler.cpp
+    Page/GuardedClick.cpp
     Page/Page.cpp
     Page/PageCursor.cpp
     Page/PointersExports.cpp
