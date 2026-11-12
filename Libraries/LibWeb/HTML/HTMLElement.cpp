@@ -315,9 +315,13 @@ void run_inertness_step(DOM::Node* node, DOM::RustFFI::InertnessStep step)
     case DOM::RustFFI::InertnessStep::PublishDomPaintFacts:
         node->publish_dom_paint_facts();
         return;
-    case DOM::RustFFI::InertnessStep::KeyboardScrollEditabilityChanged:
-        node->document().page().keyboard_scroll_editability_changed(as<DOM::Document>(*node));
+    case DOM::RustFFI::InertnessStep::KeyboardScrollEditabilityChanged: {
+        auto& document = as<DOM::Document>(*node);
+        document.page().keyboard_scroll_editability_changed(document);
+        if (auto focused = document.page().hosted_focused_navigable(); focused && focused->active_document().ptr() == &document)
+            document.page().client().page_did_change_input_method_context();
         return;
+    }
     }
     VERIFY_NOT_REACHED();
 }
