@@ -119,6 +119,7 @@ struct BrowserOptions {
     double device_pixel_ratio { 1.0 };
     ShowTerminalStatusLine show_terminal_status_line { ShowTerminalStatusLine::Yes };
     Optional<ByteString> emacs_socket_path {};
+    bool emacs_socket_activation { false };
     Optional<ByteString> emacs_log_path {};
     Optional<size_t> emacs_maximum_views {};
     NewWindow new_window { NewWindow::No };
