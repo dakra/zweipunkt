@@ -23,6 +23,8 @@ pub struct Process {
 pub struct Startup<'a> {
     pub browser_is_unresponsive: bool,
     pub unresponsive_browser_exit_status: i32,
+    pub started_in_background: bool,
+    pub background_start_exit_status: i32,
     pub should_exit_after_profile_coordination: bool,
     pub headless: bool,
     pub browser: *const Browser,
@@ -64,6 +66,9 @@ pub unsafe extern "C" fn hub_run(process: &mut Process, ui_pid: i32, headless: b
         if startup.browser_is_unresponsive {
             ak::warnln!("Ladybird is already running with this profile, but it is not responding");
             return startup.unresponsive_browser_exit_status;
+        }
+        if startup.started_in_background {
+            return startup.background_start_exit_status;
         }
         if startup.should_exit_after_profile_coordination {
             ak::outln!("Opening in existing process");

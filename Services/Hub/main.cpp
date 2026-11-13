@@ -39,9 +39,12 @@ bool hub_create_application(Process* process, Startup* startup)
         return false;
     }
     process->application = application.release_value();
+    auto background_start_exit_status = process->application->background_start_exit_status();
     *startup = {
         .browser_is_unresponsive = process->application->browser_is_unresponsive(),
         .unresponsive_browser_exit_status = WebView::BrowserProcess::unresponsive_browser_exit_status,
+        .started_in_background = background_start_exit_status.has_value(),
+        .background_start_exit_status = background_start_exit_status.value_or(0),
         .should_exit_after_profile_coordination = process->application->should_exit_after_profile_coordination(),
         .headless = Application::browser_options().headless_mode.has_value(),
         .browser = &process->application->browser(),
