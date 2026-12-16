@@ -2125,9 +2125,9 @@ impl<'a, 'b> KeyInput<'a, 'b> {
         }
     }
 
-    /// Inserts the text of the data, which the user pastes or which replaces what is selected, with the input type
-    /// InsertFromPaste or InsertReplacementText, into the InputEventsTarget of the active document, after a
-    /// beforeinput event.
+    /// Inserts the text of the data, which the user pastes, types without keys or which replaces what is selected, with
+    /// the input type InsertFromPaste, InsertText or InsertReplacementText, into the InputEventsTarget of the active
+    /// document, after a beforeinput event.
     fn insert_text(&mut self, input_type: InputType, data: InputData) -> EventResult {
         if self.state.active_document().is_none() || !self.state.fully_active {
             return EventResult::Dropped;
@@ -3206,6 +3206,15 @@ pub fn insert_replacement_text(cx: impl OnMainThread, document: &NodeCell, text:
     // FIXME: For an editing host, data should be null and dataTransfer should hold the text, but InputEvent has no
     //        dataTransfer yet.
     KeyInput::new(&mut main_thread, handler).insert_text(InputType::InsertReplacementText, InputData::string(text))
+}
+
+/// Inserts `text` in the navigable of `document` as typing it does, but without key events. Runs script.
+pub fn insert_typed_text(cx: impl OnMainThread, document: &NodeCell, text: &ak::Utf16String) -> EventResult {
+    let (mut main_thread, document) = bindings::main_thread_and_node(cx, document);
+    let Some(handler) = hooks::event_handler_of_document(&mut main_thread, document).non_null() else {
+        return EventResult::Dropped;
+    };
+    KeyInput::new(&mut main_thread, handler).insert_text(InputType::InsertText, InputData::string(text))
 }
 
 /// Performs the clipboard action, copy or cut, in the navigable of `document`, as the trigger asks. Answers what the
