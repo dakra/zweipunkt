@@ -90,6 +90,7 @@ public:
     bool should_ignore_device_input_event() const;
 
     EventResult insert_replacement_text(Utf16String const&);
+    EventResult insert_typed_text(Utf16String const&);
     GC::Ptr<DOM::Range> dictionary_lookup_range_at(CSSPixelPoint visual_viewport_position);
     void update_hover_at_last_known_mouse_position();
     void update_hover_from_embedder(Optional<CSSPixelPoint> position, CSSPixelPoint screen_position, unsigned buttons, unsigned modifiers);

@@ -2099,9 +2099,9 @@ impl<'a, 'b> KeyInput<'a, 'b> {
         }
     }
 
-    /// Inserts the text of the data, which the user pastes or which replaces what is selected, with the input type
-    /// InsertFromPaste or InsertReplacementText, into the InputEventsTarget of the active document, after a
-    /// beforeinput event.
+    /// Inserts the text of the data, which the user pastes, types without keys or which replaces what is selected, with
+    /// the input type InsertFromPaste, InsertText or InsertReplacementText, into the InputEventsTarget of the active
+    /// document, after a beforeinput event.
     fn insert_text(&mut self, input_type: InputType, data: InputData) -> EventResult {
         if self.state.active_document().is_none() || !self.state.fully_active {
             return EventResult::Dropped;
@@ -3234,6 +3234,23 @@ pub unsafe extern "C" fn rust_html_insert_replacement_text(handler: EventHandler
     // FIXME: For an editing host, data should be null and dataTransfer should hold the text, but InputEvent has no
     //        dataTransfer yet.
     KeyInput::new(&mut main_thread, handler).insert_text(InputType::InsertReplacementText, data)
+}
+
+/// Inserts `text`, the raw word of a string, in the navigable of `handler` as typing it does, but without key events,
+/// for C++.
+///
+/// # Safety
+///
+/// The handler and the string must be live, and the call must be made on the main thread. Runs script.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn rust_html_insert_typed_text(handler: EventHandlerRef, text: usize) -> EventResult {
+    // SAFETY: Guaranteed by the caller.
+    let mut main_thread = unsafe { main_thread() };
+    let data = InputData {
+        string: text,
+        ..InputData::none()
+    };
+    KeyInput::new(&mut main_thread, handler).insert_text(InputType::InsertText, data)
 }
 
 /// Performs the clipboard action, copy or cut, for the event handler `handler`, as the trigger asks. Answers what the
