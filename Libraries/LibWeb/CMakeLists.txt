@@ -394,6 +394,7 @@ set(SOURCES
     Page/PageHoverLink.cpp
     Page/RenderingStats.cpp
     Page/ScreenWakeLockHandle.cpp
+    Page/ScriptEvaluation.cpp
     Painting/BoxViews.cpp
     Painting/PaintFacts.cpp
     Painting/DocumentPaintState.cpp
