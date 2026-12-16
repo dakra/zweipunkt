@@ -564,6 +564,14 @@ EventResult EventHandler::insert_replacement_text(Utf16String const& text)
     return document ? from_rust(web_page_insert_replacement_text(*document, text.raw_identity())) : EventResult::Dropped;
 }
 
+// Inserts the text into the focused editable as typing it does, in one input event of type insertText, but without key
+// events.
+EventResult EventHandler::insert_typed_text(Utf16String const& text)
+{
+    auto document = m_navigable->active_document();
+    return document ? from_rust(web_page_insert_typed_text(*document, text.raw_identity())) : EventResult::Dropped;
+}
+
 void EventHandler::handle_gamepad_connected(Gamepad::GamepadDescription const& description)
 {
     auto active_document = m_navigable->active_document();

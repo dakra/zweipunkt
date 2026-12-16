@@ -563,3 +563,18 @@ pub(crate) unsafe extern "C" fn web_page_insert_replacement_text(
     let cx = on_main_thread(Vm::of_this_thread());
     key_input::insert_replacement_text(cx, document.cell(), &text.to_utf16_string())
 }
+
+/// Inserts the text as typing it does, but without key events, in the navigable whose active document this is.
+///
+/// # Safety
+///
+/// Runs script.
+#[unsafe(no_mangle)]
+pub(crate) unsafe extern "C" fn web_page_insert_typed_text(
+    document: &LentCppCell<cpp_class::Document>,
+    text: LentUtf16String<'_>,
+) -> EventResult {
+    let document = CppDocument::from_lent(document);
+    let cx = on_main_thread(Vm::of_this_thread());
+    key_input::insert_typed_text(cx, document.cell(), &text.to_utf16_string())
+}

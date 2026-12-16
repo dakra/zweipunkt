@@ -9,6 +9,7 @@ struct WebView::ConsoleLog {
     WebView::ConsoleLogType type;
     Optional<WebView::StackFrame> location;
     Optional<Vector<WebView::StackFrame>> stacktrace;
+    Optional<String> text;
 }
 
 [ExistingCpp]

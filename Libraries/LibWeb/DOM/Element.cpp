@@ -1572,9 +1572,9 @@ void RustFFI::web_dom_element_run_pointer_lock_removing_steps(Node* element)
     PointerLock::removing_steps(as<Element>(*element));
 }
 
-void scroll_element_into_view(Element& element, Bindings::ScrollBehavior behavior, Bindings::ScrollLogicalPosition block, Bindings::ScrollLogicalPosition inline_)
+void scroll_element_into_view(Element& element, Bindings::ScrollBehavior behavior, Bindings::ScrollLogicalPosition block, Bindings::ScrollLogicalPosition inline_, ScrollIntoViewMode mode)
 {
-    web_dom_scroll_into_view(&element, nullptr, behavior, block, inline_);
+    web_dom_scroll_into_view(&element, nullptr, behavior, block, inline_, mode);
 }
 
 }
