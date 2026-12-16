@@ -307,6 +307,7 @@ set(SOURCES
     Page/PointersExports.cpp
     Page/RenderingStats.cpp
     Page/ScreenWakeLockHandle.cpp
+    Page/ScriptEvaluation.cpp
     Painting/BoxViews.cpp
     Painting/PaintFacts.cpp
     Painting/DocumentPaintState.cpp

@@ -35,7 +35,7 @@ bool web_bindings_wrapper_world_origin_is_decided(GC::ForeignCell& wrapper_world
 void web_bindings_decide_wrapper_world_origin(GC::ForeignCell& wrapper_world, URL::FFI::FfiOrigin const*);
 void web_bindings_restrict_compilation_in_wrapper_world(GC::ForeignCell& wrapper_world, bool allows_eval, bool allows_wasm);
 // Defined in Bindings/Rust/src/html/running_scripts.rs.
-void web_html_run_a_classic_script_for_settled_json_result(Web::HTML::ClassicScript&, bool wants_result, bool clone_result, u64 context, void (*on_settled)(u64 context, bool threw, FlatPtr string));
+void web_html_run_a_classic_script_for_settled_json_result(Web::HTML::ClassicScript&, bool wants_result, bool clone_result, bool detailed_errors, u64 context, void (*on_settled)(u64 context, bool threw, FlatPtr string));
 }
 
 namespace Web::WebExtensions {
@@ -300,7 +300,7 @@ static void run_script_for_settled_result(DOM::Document& document, HTML::Classic
     static u64 next_serial = 1;
     auto serial = next_serial++;
     awaited_results().set(serial, { document.id(), move(callback) });
-    web_html_run_a_classic_script_for_settled_json_result(script, format != ScriptResult::Ignore, format == ScriptResult::StructuredClone, serial, [](u64 serial, bool threw, FlatPtr string) {
+    web_html_run_a_classic_script_for_settled_json_result(script, format != ScriptResult::Ignore, format == ScriptResult::StructuredClone, false, serial, [](u64 serial, bool threw, FlatPtr string) {
         auto result = Utf16String::adopt_raw(string).to_utf8();
         if (auto awaited = awaited_results().take(serial); awaited.has_value())
             awaited->callback(threw ? ContentInjectionOutcome::Threw : ContentInjectionOutcome::Done, move(result));
