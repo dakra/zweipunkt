@@ -60,6 +60,8 @@ public:
 
     bool is_empty() const { return m_algorithm_set.is_empty(); }
     bool is_running_steps() const { return m_running_steps && !m_running_steps->is_resolved() && !m_running_steps->is_rejected(); }
+    // No steps wait, and none run.
+    bool is_idle() const { return is_empty() && !is_running_steps(); }
 
 private:
     void process_queue();
