@@ -3192,6 +3192,8 @@ String EmacsWebView::element_error(ElementRequest const& element, StringView obs
         return wire_formatted("{} is neither a text field nor a select", found);
     if (obstacle == "no_option"sv)
         return element.ref.has_value() ? wire_formatted("{} has no option {} to choose", found, element.text) : wire_formatted("the select that {} finds has no option {} to choose", selector, element.text);
+    if (obstacle == "not_taken"sv)
+        return wire_formatted("{} does not take the value {}", found, element.text);
     return "the page gave an answer that cannot be used"_string;
 }
 
@@ -3338,7 +3340,7 @@ void EmacsWebView::did_act_on_element(WebContentPage& page, u64 question, JsonVa
         element.retry->start(element_retry_interval);
         return;
     }
-    if (status.is_one_of("bad_selector"sv, "stale"sv, "not_fillable"sv, "no_option"sv, "unfocused"sv)) {
+    if (status.is_one_of("bad_selector"sv, "stale"sv, "not_fillable"sv, "no_option"sv, "not_taken"sv, "unfocused"sv)) {
         finish_element_request(*id, element_error(element, status));
         return;
     }
