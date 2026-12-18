@@ -11,6 +11,7 @@
 
 #include <WebContent/ConnectionFromClient.h>
 #include <WebContent/PageClient.h>
+#include <WebContent/PageElements.h>
 #include <WebContent/PageHints.h>
 #include <WebContent/PageHost.h>
 #include <WebContent/WebContentCompositorHost.h>
@@ -82,6 +83,7 @@ void PageHost::remove_page(Badge<PageClient>, Web::PageId page_id)
     }
     m_pages.remove(page_id);
     m_client.finish_key_events_for_closed_page(page_id);
+    PageElements::forget(page_id);
     PageHints::forget(page_id);
 }
 
