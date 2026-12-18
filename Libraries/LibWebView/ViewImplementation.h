@@ -946,6 +946,10 @@ public:
     // The browsing context has closed. The frontend may still own the view until it handles on_close.
     virtual void did_unregister_view_id() { }
 
+    // Whether a user sees the view when its system visibility state is "visible". The pages of a tab that no user
+    // sees get no passkey, and the tab's grant to capture does not count.
+    virtual bool is_shown_to_a_user() const { return true; }
+
     // Whether the UI can discard the view, and how it is asked to.
     virtual bool supports_discarding() const { return false; }
     virtual void did_request_discard() { }
