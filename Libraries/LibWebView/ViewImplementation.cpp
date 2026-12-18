@@ -1781,6 +1781,11 @@ void ViewImplementation::enqueue_input_event(Web::InputEvent event, RouteThrough
     send_queued_input_events();
 }
 
+bool ViewImplementation::has_pending_input_event(u64 event_id) const
+{
+    return any_of(m_pending_input_events, [&](auto const& pending) { return Web::input_event_id(pending.event) == event_id; });
+}
+
 // Input waits for the compositor to finish scrolling for a key, so later input cannot overtake it.
 void ViewImplementation::send_queued_input_events()
 {
