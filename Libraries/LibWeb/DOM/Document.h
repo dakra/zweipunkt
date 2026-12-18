@@ -1150,6 +1150,8 @@ public:
 
     Utf16String dump_accessibility_tree_as_json();
     Vector<WebView::AccessibilityNodeData> build_accessibility_node_data();
+    // The node data of one element of the document, without children, whether or not the tree exposes the element.
+    WebView::AccessibilityNodeData build_accessibility_node_data_of_element(Element&, i64 parent_id = -1);
 
     // A change to the accessibility tree of a document since it was last asked for one.
     struct AccessibilityTreeChange {

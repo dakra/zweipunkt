@@ -143,6 +143,14 @@ Vector<WebView::AccessibilityNodeData> Document::build_accessibility_node_data()
     return move(sink.change.nodes);
 }
 
+WebView::AccessibilityNodeData Document::build_accessibility_node_data_of_element(Element& element, i64 parent_id)
+{
+    Layout::ForcedReadScope read { *this };
+    AccessibilityNodeDataSink sink;
+    RustFFI::rust_accessibility_tree_build_node_data_of_element(&element, parent_id, &sink, append_node);
+    return sink.change.nodes.take_first();
+}
+
 Document::AccessibilityTreeChange Document::build_accessibility_tree_change(bool whole_tree)
 {
     Layout::ForcedReadScope read { *this };

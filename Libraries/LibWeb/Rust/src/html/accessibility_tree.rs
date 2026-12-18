@@ -2270,6 +2270,32 @@ pub unsafe extern "C" fn rust_accessibility_tree_build_node_data(
     );
 }
 
+/// Has `append` add the node data that the accessibility tree would have for `element` to `list`, with `parent_id` as
+/// its parent and without children. The tree need not expose the element.
+///
+/// # Safety
+///
+/// The element must be live, `append` callable with `list`, and the call must be made on the main thread.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn rust_accessibility_tree_build_node_data_of_element(
+    element: EntryNode<'_>,
+    parent_id: i64,
+    list: *mut c_void,
+    append: unsafe extern "C" fn(list: *mut c_void, node: &AccessibilityNodeFields<'_>),
+) {
+    let (mut main_thread, element) = element.enter();
+    // SAFETY: Guaranteed by the caller.
+    let mut list = unsafe { NodeDataList::new(list, append) };
+    with_rooted_nodes(&mut main_thread, |main_thread, nodes| {
+        nodes.push(element);
+        let mut build = Build::new(main_thread, element.document());
+        build.update_layout_if_known_stale();
+        let (mut data, _, _) = build.node_data(element, None);
+        data.parent_id = parent_id;
+        list.append(&data);
+    });
+}
+
 /// Has `append` add each node of the accessibility tree of `document` whose data changed since the last call to `list`,
 /// in tree order, and then `append_removed_ids` the IDs of the nodes that are gone. Answers whether the change is the
 /// whole tree, as for the first call, and where `whole_tree` asks for it.
