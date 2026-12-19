@@ -896,6 +896,8 @@ JsonObject ZweipunktWebView::description() const
     object.set("width"sv, m_viewport_size.width().value());
     object.set("height"sv, m_viewport_size.height().value());
     object.set("dpr"sv, m_device_pixel_ratio);
+    if (m_owner.has_value())
+        object.set("owner"sv, wire_text(*m_owner));
     return object;
 }
 
