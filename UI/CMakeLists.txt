@@ -266,6 +266,12 @@ if (NOT WIN32)
 endif()
 
 set_helper_process_properties(${ladybird_helper_processes})
+
+if (NOT WIN32)
+    add_subdirectory(Zweipunkt)
+    add_dependencies(ladybird zweipunkt)
+endif()
+
 if (APPLE)
     set_helper_process_properties(WebDriver)
 
@@ -279,7 +285,7 @@ if (APPLE)
         OUTPUT "${bundle_signed_stamp}"
         COMMAND ${codesign_command}
         COMMAND "${CMAKE_COMMAND}" -E touch "${bundle_signed_stamp}"
-        DEPENDS ladybird WebDriver ${ladybird_helper_processes} "${LADYBIRD_ENTITLEMENTS_FILE}" ${resource_outputs}
+        DEPENDS ladybird WebDriver zweipunkt ${ladybird_helper_processes} "${LADYBIRD_ENTITLEMENTS_FILE}" ${resource_outputs}
         VERBATIM
     )
     add_custom_target(sign_ladybird_bundle ALL DEPENDS "${bundle_signed_stamp}")

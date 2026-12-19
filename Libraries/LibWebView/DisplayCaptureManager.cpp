@@ -188,6 +188,10 @@ static FFI::FfiDisplayCaptureSourcePicker source_picker_for(WebContentPage& page
     auto tab_view = view ? view->tab_view() : Optional<ViewImplementation&> {};
     if (tab_view.has_value() && tab_view->has_next_display_capture_choice_for_testing())
         return FFI::FfiDisplayCaptureSourcePicker::Browser;
+    // NB: The pages of a headless server have a user, who would share a synthetic screen without being asked. Its views
+    //     have no picker, which refuses the request.
+    if (Application::browser_options().headless_mode == HeadlessMode::Server)
+        return FFI::FfiDisplayCaptureSourcePicker::Browser;
     if (screen_capture_server_uses_synthetic_sources())
         return FFI::FfiDisplayCaptureSourcePicker::Server;
 #if defined(AK_OS_WINDOWS) || defined(AK_OS_LINUX)
