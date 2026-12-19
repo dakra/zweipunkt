@@ -837,9 +837,7 @@ void ZweipunktServer::handle_request_views(JsonObject const& message)
             continue;
         auto description = view->description();
         description.set("visible"sv, view->is_visible_to_client());
-        if (auto const& owner = view->owner(); owner.has_value())
-            description.set("owner"sv, *owner);
-        else
+        if (!view->owner().has_value())
             description.set("owner"sv, JsonValue {});
         if (auto opener = view->opener(); opener.has_value())
             description.set("opener"sv, *opener);
