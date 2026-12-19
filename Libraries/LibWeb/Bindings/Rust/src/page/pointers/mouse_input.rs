@@ -499,9 +499,14 @@ impl Pointers {
             return EventResult::Cancelled;
         }
 
+        // NB: The press is over by now if its release was handled while a listener of it waited in a dialog. Nothing would
+        //     end a drag that begins then.
+        let press_is_over = press.position.get().is_none();
+
         if !opens_context_menu {
             press.is_drag_candidate.set(
-                button == PRIMARY_BUTTON
+                !press_is_over
+                    && button == PRIMARY_BUTTON
                     && !(modifiers & KEY_MODIFIER_ALT != 0 && pointer_input::is_in_link(cx, node.cell())),
             );
         }
@@ -513,7 +518,7 @@ impl Pointers {
 
         let pressed_node = dispatched.pointer_capture_target.unwrap_or(node);
         // NB: A press of a locked pointer starts no slider drag either.
-        if !pressed_on_chrome && !press_is_locked {
+        if !pressed_on_chrome && !press_is_locked && !press_is_over {
             self.mouse
                 .start_slider_drag_for_press(vm, pressed_node, coordinates.viewport.into(), button, modifiers);
         }
@@ -572,6 +577,13 @@ impl Pointers {
             ..input.selection_input()
         };
         let pressed = self.take_selection_step(vm, document, MouseSelectionStep::Press, &selection_input);
+
+        // NB: The release may have been handled while a listener of the press, or of the focus that it moved, waited in a
+        //     dialog. Nothing would end the selection then.
+        if self.press.position.get().is_none() {
+            self.stop_selection();
+            return;
+        }
         if cfg!(target_os = "macos") && pressed.preserved {
             self.press.preserved_selection.set(true);
         }
