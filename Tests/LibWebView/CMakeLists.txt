@@ -200,7 +200,6 @@ if (NOT WIN32)
         TestPickers.cpp
         TestCrashOverlay.cpp
         TestCrashReportSubmission.cpp
-        TestEmacsProtocol.cpp
         TestExtensionCommands.cpp
         TestExtensionIdentity.cpp
         TestExternalURLNavigation.cpp
@@ -247,6 +246,7 @@ if (NOT WIN32)
         TestViewSource.cpp
         TestWebCompatReport.cpp
         TestWebContentRelaunchFailure.cpp
+        TestZweipunktProtocol.cpp
     )
     list(APPEND TEST_SOURCES ${HEADLESS_TEST_SOURCES})
 endif()
