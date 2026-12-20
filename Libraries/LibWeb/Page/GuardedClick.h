@@ -36,6 +36,7 @@ struct GuardedClick {
     Optional<HTML::CrossProcessId> root;
     // The pointer move, the press and the release, in that order.
     Vector<u64> event_ids;
+    // The click ends then, also when its events wait for a script to be done.
     MonotonicTime expiry;
     // Called once: with false when the click ended without its release. For a click whose target is an element, with
     // true once the page has had the release and the tasks queued until then, such as the navigation of a form the click
