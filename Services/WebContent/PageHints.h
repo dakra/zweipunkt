@@ -35,7 +35,8 @@ void clear(Web::Page&);
 
 // Prepares the activation of an element the last collection found. With its label where it was drawn and a point of it
 // hit, a text field gets the focus and a caret, and for anything else the answer names the point to click, in the device
-// pixels of the local root it names.
+// pixels of the local root it names. So it does for a text field while a script waits. A page that shows a "dialog" is
+// left as it is.
 JsonValue prepare_activation(Web::Page&, Web::UniqueNodeID);
 // Guards the input events of a click (Web::GuardedClick): they must hit the element, or the container of the frame they
 // go on to.
