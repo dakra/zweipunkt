@@ -239,6 +239,7 @@ endpoint WebContentServer routed by Web::PageId page_id
     save_session_history_entry_states(Web::PageId page_id) => async ()
     start_sending_console_output(Web::PageId page_id, bool messages, bool errors) =|
     log_console_warning(Web::PageId page_id, Web::HTML::CrossProcessId document_id, String message) =|
+    start_reporting_console_output(Web::PageId page_id) =|
     get_dom_node_inner_html(Web::PageId page_id, Web::UniqueNodeID node_id) => async (String html)
     get_dom_node_outer_html(Web::PageId page_id, Web::UniqueNodeID node_id) => async (String html)
     set_dom_node_outer_html(Web::PageId page_id, Web::UniqueNodeID node_id, String html) => async (Optional<Web::UniqueNodeID> node_id)

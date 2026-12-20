@@ -3551,6 +3551,20 @@ void ViewImplementation::start_sending_console_output(bool messages, bool errors
     page().async_start_sending_console_output(messages, errors);
 }
 
+void ViewImplementation::start_reporting_console_output()
+{
+    m_reports_console_output = true;
+    page().async_start_reporting_console_output();
+}
+
+void ViewImplementation::set_devtools_network_event_hooks(NetworkEventHooks hooks)
+{
+    on_network_request_started = move(hooks.on_request_started);
+    on_network_response_headers_received = move(hooks.on_response_headers_received);
+    on_network_response_body_received = move(hooks.on_response_body_received);
+    on_network_request_finished = move(hooks.on_request_finished);
+}
+
 void ViewImplementation::did_disconnect_devtools_client()
 {
     m_devtools_connected = false;
@@ -5070,6 +5084,8 @@ void ViewImplementation::display_page_changed(RefPtr<WebContentPage> previous_pa
     page.async_set_has_devtools_client(m_devtools_connected);
     if (m_devtools_takes_console_messages || m_devtools_takes_console_errors)
         page.async_start_sending_console_output(m_devtools_takes_console_messages, m_devtools_takes_console_errors);
+    if (m_reports_console_output)
+        page.async_start_reporting_console_output();
     handle_resize();
     update_ui_overlays();
 
