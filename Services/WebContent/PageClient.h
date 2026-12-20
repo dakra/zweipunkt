@@ -125,6 +125,8 @@ public:
     bool has_devtools_client() const { return m_has_devtools_client; }
     virtual bool has_active_devtools_client() const override { return has_devtools_client(); }
     void start_sending_console_output(bool messages, bool errors);
+    // The page reports what its console buffers, whether a DevTools client takes the output or not.
+    void start_reporting_console_output();
     virtual void buffer_console_output(WebView::ConsoleOutput const&) override;
     virtual bool devtools_takes_console_messages() const override { return m_devtools_takes_console_messages; }
     virtual bool devtools_takes_console_errors() const override { return m_devtools_takes_console_errors; }
@@ -524,6 +526,7 @@ private:
     NonnullRefPtr<Web::Fetch::Engine::NetworkActivityObservers> m_network_activity_observers;
     bool m_devtools_takes_console_messages { false };
     bool m_devtools_takes_console_errors { false };
+    bool m_reports_console_output { false };
 
     // The latest output of the document that the tab shows and of its iframes, which a DevTools client gets once it
     // asks, so it sees what the page output before.

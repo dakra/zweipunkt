@@ -582,6 +582,9 @@ public:
     void did_connect_devtools_client();
     void did_disconnect_devtools_client();
     void start_sending_console_output(bool messages, bool errors);
+    // What the consoles of the pages that display the tab output goes to on_console_output_reported, from now on and
+    // whether a DevTools client takes it or not. A logged object is told as text.
+    void start_reporting_console_output();
     void get_dom_node_inner_html(Web::UniqueNodeID node_id);
     void get_dom_node_outer_html(Web::UniqueNodeID node_id);
     void set_dom_node_outer_html(Web::UniqueNodeID node_id, String const& html);
@@ -816,12 +819,23 @@ public:
     Function<void(WebContentPage&, u64 request_id, bool threw, String const& json_or_message)> on_script_evaluated;
     Function<void(WebContentPage&, u64 request_id, JsonValue const&)> on_element_acted;
     Function<void(WebContentPage&, u64 request_id, bool failed, String const& source_or_message)> on_document_source;
+    Function<void(ConsoleOutput)> on_console_output_reported;
     Function<void(ConsoleOutput)> on_console_message;
     Function<void(Web::UniqueNodeID)> on_inspect_element_request;
     Function<void(u64 request_id, URL::URL const&, ByteString const&, Vector<HTTP::Header> const&, ByteBuffer, Optional<String>, String, bool, Web::Fetch::Infrastructure::RequestPriority)> on_network_request_started;
     Function<void(u64 request_id, u32 status_code, Optional<String> const&, Vector<HTTP::Header> const&, Requests::CacheState)> on_network_response_headers_received;
     Function<void(u64 request_id, ByteBuffer)> on_network_response_body_received;
     Function<void(u64 request_id, u64 body_size, Requests::RequestTimingInfo const&, Optional<Requests::NetworkError> const&)> on_network_request_finished;
+
+    // The network event hooks of a DevTools client. A view that has hooks of its own calls these from them.
+    struct NetworkEventHooks {
+        decltype(on_network_request_started) on_request_started;
+        decltype(on_network_response_headers_received) on_response_headers_received;
+        decltype(on_network_response_body_received) on_response_body_received;
+        decltype(on_network_request_finished) on_request_finished;
+    };
+    virtual void set_devtools_network_event_hooks(NetworkEventHooks);
+
     Function<void(i32 count_waiting)> on_resource_status_change;
     Function<void()> on_restore_window;
     Function<void(Gfx::IntPoint)> on_reposition_window;
@@ -1576,6 +1590,7 @@ protected:
     bool m_devtools_connected { false };
     bool m_devtools_takes_console_messages { false };
     bool m_devtools_takes_console_errors { false };
+    bool m_reports_console_output { false };
 
     // NB: A view starts out hidden, until the UI shows it.
     Optional<MonotonicTime> m_hidden_since { MonotonicTime::now() };

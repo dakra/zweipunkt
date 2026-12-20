@@ -2895,9 +2895,20 @@ void PageClient::start_sending_console_output(bool messages, bool errors)
     });
 }
 
+void PageClient::start_reporting_console_output()
+{
+    if (exchange(m_reports_console_output, true))
+        return;
+    m_console_output_buffer.for_each([&](WebView::ConsoleOutput const& console_output) {
+        client().async_did_report_console_output(m_id, console_output);
+    });
+}
+
 void PageClient::buffer_console_output(WebView::ConsoleOutput const& console_output)
 {
     m_console_output_buffer.append(console_output);
+    if (m_reports_console_output)
+        client().async_did_report_console_output(m_id, console_output);
 }
 
 // The active documents with a DevTools console that the page shows: the top-level one and its iframes'.

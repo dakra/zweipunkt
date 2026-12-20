@@ -2785,6 +2785,12 @@ void ConnectionFromClient::save_session_history_entry_states(Web::PageId page_id
     async_did_save_session_history_entry_states(page_id);
 }
 
+void ConnectionFromClient::start_reporting_console_output(Web::PageId page_id)
+{
+    if (auto page = this->page(page_id); page.has_value())
+        page->start_reporting_console_output();
+}
+
 void ConnectionFromClient::start_sending_console_output(Web::PageId page_id, bool messages, bool errors)
 {
     if (auto page = this->page(page_id); page.has_value())

@@ -4703,6 +4703,12 @@ void WebContentPage::did_forward_pinch_event_to_child_frame(Web::HTML::CrossProc
     host.async_pinch_event_in_hosted_root(frame_id, event);
 }
 
+void WebContentPage::did_report_console_output(ConsoleOutput console_output)
+{
+    if (displays_tab() && view().on_console_output_reported)
+        view().on_console_output_reported(move(console_output));
+}
+
 void WebContentPage::did_collect_hints(u64 request_id, JsonValue result)
 {
     if (view().on_hints_collected)

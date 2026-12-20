@@ -5667,7 +5667,8 @@ void Application::listen_for_network_events(DevTools::TabDescription const& desc
     if (!view.has_value())
         return;
 
-    view->on_network_request_started = [on_request_started = move(on_request_started)](u64 request_id, URL::URL const& url, ByteString const& method, Vector<HTTP::Header> const& headers, ByteBuffer request_body, Optional<String> initiator_type, String referrer_policy, bool is_navigation_request, Web::Fetch::Infrastructure::RequestPriority priority) {
+    ViewImplementation::NetworkEventHooks hooks;
+    hooks.on_request_started = [on_request_started = move(on_request_started)](u64 request_id, URL::URL const& url, ByteString const& method, Vector<HTTP::Header> const& headers, ByteBuffer request_body, Optional<String> initiator_type, String referrer_policy, bool is_navigation_request, Web::Fetch::Infrastructure::RequestPriority priority) {
         on_request_started({
             .request_id = request_id,
             .url = url.to_string(),
@@ -5682,17 +5683,19 @@ void Application::listen_for_network_events(DevTools::TabDescription const& desc
         });
     };
 
-    view->on_network_response_headers_received = [on_response_headers = move(on_response_headers)](u64 request_id, u32 status_code, Optional<String> const& reason_phrase, Vector<HTTP::Header> const& headers, Requests::CacheState cache_state) {
+    hooks.on_response_headers_received = [on_response_headers = move(on_response_headers)](u64 request_id, u32 status_code, Optional<String> const& reason_phrase, Vector<HTTP::Header> const& headers, Requests::CacheState cache_state) {
         on_response_headers({ request_id, status_code, reason_phrase, headers, cache_state });
     };
 
-    view->on_network_response_body_received = [on_response_body = move(on_response_body)](u64 request_id, ByteBuffer data) {
+    hooks.on_response_body_received = [on_response_body = move(on_response_body)](u64 request_id, ByteBuffer data) {
         on_response_body(request_id, move(data));
     };
 
-    view->on_network_request_finished = [on_request_finished = move(on_request_finished)](u64 request_id, u64 body_size, Requests::RequestTimingInfo const& timing_info, Optional<Requests::NetworkError> const&) {
+    hooks.on_request_finished = [on_request_finished = move(on_request_finished)](u64 request_id, u64 body_size, Requests::RequestTimingInfo const& timing_info, Optional<Requests::NetworkError> const&) {
         on_request_finished({ request_id, body_size, timing_info });
     };
+
+    view->set_devtools_network_event_hooks(move(hooks));
 }
 
 void Application::stop_listening_for_network_events(DevTools::TabDescription const& description) const
@@ -5701,10 +5704,7 @@ void Application::stop_listening_for_network_events(DevTools::TabDescription con
     if (!view.has_value())
         return;
 
-    view->on_network_request_started = nullptr;
-    view->on_network_response_headers_received = nullptr;
-    view->on_network_response_body_received = nullptr;
-    view->on_network_request_finished = nullptr;
+    view->set_devtools_network_event_hooks({});
 }
 
 void Application::listen_for_navigation_events(DevTools::TabDescription const& description, OnNavigationStarted on_started, OnNavigationFinished on_finished) const

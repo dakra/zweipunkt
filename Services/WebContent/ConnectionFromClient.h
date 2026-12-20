@@ -269,6 +269,7 @@ private:
     virtual void set_reports_network_response_bodies(Web::PageId page_id, bool reports_network_response_bodies) override;
     virtual void save_session_history_entry_states(Web::PageId page_id) override;
     virtual void start_sending_console_output(Web::PageId page_id, bool messages, bool errors) override;
+    virtual void start_reporting_console_output(Web::PageId page_id) override;
     virtual void get_dom_node_inner_html(Web::PageId page_id, Web::UniqueNodeID node_id) override;
     virtual void get_dom_node_outer_html(Web::PageId page_id, Web::UniqueNodeID node_id) override;
     virtual void set_dom_node_outer_html(Web::PageId page_id, Web::UniqueNodeID node_id, String html) override;
