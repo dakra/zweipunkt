@@ -225,7 +225,7 @@ NonnullOwnPtr<ZweipunktWebView> ZweipunktWebView::create(Core::AnonymousBuffer t
     MUST(view->initialize_tab(Web::HTML::VisibilityState::Hidden, traversable));
     view->set_presents_from_cpu_memory(true);
     // The view keeps what the consoles of its pages output, for who asks later.
-    view->start_sending_console_output(true, true);
+    view->start_reporting_console_output();
     return view;
 }
 
@@ -335,7 +335,7 @@ ZweipunktWebView::ZweipunktWebView(Core::AnonymousBuffer theme, Web::DevicePixel
         send(ime);
     };
 
-    on_console_message = [this](ConsoleOutput output) {
+    on_console_output_reported = [this](ConsoleOutput output) {
         ConsoleMessage kept;
         kept.time = output.timestamp;
         kept.url = console_url(url());
@@ -401,7 +401,9 @@ ZweipunktWebView::ZweipunktWebView(Core::AnonymousBuffer theme, Web::DevicePixel
     };
 
     // A resource that the page asked for and did not get is an error in its console, as in other browsers.
-    on_network_request_started = [this](u64 request_id, URL::URL const& url, ByteString const& method, Vector<HTTP::Header> const& headers, ByteBuffer body, Optional<String> initiator_type, String, bool is_navigation_request, Web::Fetch::Infrastructure::RequestPriority) {
+    on_network_request_started = [this](u64 request_id, URL::URL const& url, ByteString const& method, Vector<HTTP::Header> const& headers, ByteBuffer body, Optional<String> initiator_type, String referrer_policy, bool is_navigation_request, Web::Fetch::Infrastructure::RequestPriority priority) {
+        if (m_devtools_network_event_hooks.on_request_started)
+            m_devtools_network_event_hooks.on_request_started(request_id, url, method, headers, body, initiator_type, move(referrer_policy), is_navigation_request, priority);
         forget_requests_of_another_page();
         // NB: A process that connects anew for its requests numbers them from the start.
         m_page_requests.remove(request_id);
@@ -415,6 +417,8 @@ ZweipunktWebView::ZweipunktWebView(Core::AnonymousBuffer theme, Web::DevicePixel
         m_page_requests.set(request_id, { ZweipunktProtocol::wire_text(ByteString::formatted("{} {}", method, url), maximum_console_url_bytes), !initiator_type.has_value() });
     };
     on_network_response_headers_received = [this](u64 request_id, u32 status_code, Optional<String> const& reason_phrase, Vector<HTTP::Header> const& headers, Requests::CacheState cache_state) {
+        if (m_devtools_network_event_hooks.on_response_headers_received)
+            m_devtools_network_event_hooks.on_response_headers_received(request_id, status_code, reason_phrase, headers, cache_state);
         did_receive_network_response(request_id, status_code, reason_phrase, headers, cache_state);
         if (status_code < 400)
             return;
@@ -428,8 +432,12 @@ ZweipunktWebView::ZweipunktWebView(Core::AnonymousBuffer theme, Web::DevicePixel
     };
     on_network_response_body_received = [this](u64 request_id, ByteBuffer data) {
         did_receive_network_response_body(request_id, data);
+        if (m_devtools_network_event_hooks.on_response_body_received)
+            m_devtools_network_event_hooks.on_response_body_received(request_id, move(data));
     };
-    on_network_request_finished = [this](u64 request_id, u64 body_size, Requests::RequestTimingInfo const&, Optional<Requests::NetworkError> const& network_error) {
+    on_network_request_finished = [this](u64 request_id, u64 body_size, Requests::RequestTimingInfo const& timing_info, Optional<Requests::NetworkError> const& network_error) {
+        if (m_devtools_network_event_hooks.on_request_finished)
+            m_devtools_network_event_hooks.on_request_finished(request_id, body_size, timing_info, network_error);
         did_end_network_request(request_id, body_size, network_error);
         auto request = m_page_requests.take(request_id);
         if (request.has_value() && network_error.has_value())
@@ -1867,6 +1875,11 @@ void ZweipunktWebView::set_owner(Optional<String> owner)
         page().async_set_reports_network_response_bodies(true);
         update_visibility();
     }
+}
+
+void ZweipunktWebView::set_devtools_network_event_hooks(NetworkEventHooks hooks)
+{
+    m_devtools_network_event_hooks = move(hooks);
 }
 
 void ZweipunktWebView::prepare_page_for_navigable(WebContentPage& page)

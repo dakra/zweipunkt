@@ -323,6 +323,7 @@ private:
     virtual void did_accept_presented_backing_store(i32 bitmap_id, Gfx::IntRect damage_rect) override;
     virtual void did_change_state() override;
     virtual void prepare_page_for_navigable(WebContentPage&) override;
+    virtual void set_devtools_network_event_hooks(NetworkEventHooks) override;
     virtual void update_zoom() override;
     virtual void did_request_context_menu(ContextMenuRequest) override;
     virtual void insert_clipboard_item(Web::Clipboard::SystemClipboardItem) override;
@@ -608,6 +609,7 @@ private:
     u64 m_network_request_count { 0 };
     // The requests that have not ended, by the number that the process of the page gave them, the oldest first.
     OrderedHashMap<u64, u64> m_network_requests_under_way;
+    NetworkEventHooks m_devtools_network_event_hooks;
     MonotonicTime m_network_request_ended { MonotonicTime::now() };
     // The requests of the document that failed when the parser asked ahead, the oldest first.
     OrderedHashTable<String> m_requests_failed_ahead;
