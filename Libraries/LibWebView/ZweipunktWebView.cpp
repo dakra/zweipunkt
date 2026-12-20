@@ -2600,8 +2600,8 @@ void ZweipunktWebView::did_prepare_hint_activation(WebContentPage& page, u64 req
     }
 
     HintClick click { session_id.as_integer<u64>(), {}, page, MonotonicTime::now() + hint_answer_timeout };
-    auto now = MonotonicTime::now();
-    m_hint_clicks.remove_all_matching([&](auto const&, auto const& click) { return click.deadline < now; });
+    // NB: A page that closed does not tell how its click ended.
+    m_hint_clicks.remove_all_matching([](auto const&, auto const& click) { return !click.element_page->is_open(); });
     click_guarded(prepared->position, [&](Vector<u64> event_ids) {
         for (auto& guard : prepared->guards) {
             guard.page->async_hints_guard_click(request_id, guard.element, guard.frame, guard.root, event_ids);
@@ -2747,7 +2747,10 @@ void ZweipunktWebView::did_finish_hint_activation(WebContentPage& page, u64 requ
         if (guarding->is_open())
             guarding->async_hints_cancel_click(request_id);
     }
-    send_hint_error("the element moved or was covered before the click, so nothing was activated"sv, JsonValue { finished.session_id });
+    auto reason = finished.deadline < MonotonicTime::now()
+        ? "the page did not take the click in time, so nothing was activated"sv
+        : "the element moved or was covered before the click, so nothing was activated"sv;
+    send_hint_error(reason, JsonValue { finished.session_id });
 }
 
 // What a message did to the page before it waited, for the error that tells what did not follow.
