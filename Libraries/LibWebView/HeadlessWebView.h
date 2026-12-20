@@ -40,26 +40,8 @@ public:
 
     void close_child_web_views()
     {
-        for (auto& child : m_child_web_views) {
-            if (child->handle().is_empty())
-                continue;
-            if (!child->page().is_open()) {
-                // A crashed page still has a crash callback that removes the child.
-                // A tab discarded by an extension has no renderer left to answer a close.
-                if (child->has_discarded_document())
-                    discard_child_web_view(*child);
-                continue;
-            }
-            // A dialog left open by a test pauses the event loop that runs the close.
-            // Dismiss it without asking the page to show another prompt.
-            if (child->m_pending_dialog != Web::PendingDialog::None) {
-                child->on_request_dismiss_dialog();
-                child->force_close();
-            } else {
-                child->request_close();
-            }
-            child->schedule_forced_close();
-        }
+        for (auto& child : m_child_web_views)
+            close_child_web_view(*child);
     }
 
     Function<void(ContextMenuRequest const&)> on_request_context_menu;
@@ -79,6 +61,27 @@ protected:
     void propagate_web_content_crash(WebContentCrashReason);
     HeadlessWebView& adopt_child_web_view(NonnullOwnPtr<HeadlessWebView>);
     void discard_child_web_view(HeadlessWebView&);
+    void close_child_web_view(HeadlessWebView& child)
+    {
+        if (child.handle().is_empty())
+            return;
+        if (!child.page().is_open()) {
+            // A crashed page still has a crash callback that removes the child.
+            // A tab discarded by an extension has no renderer left to answer a close.
+            if (child.has_discarded_document())
+                discard_child_web_view(child);
+            return;
+        }
+        // A dialog left open by a test pauses the event loop that runs the close.
+        // Dismiss it without asking the page to show another prompt.
+        if (child.m_pending_dialog != Web::PendingDialog::None) {
+            child.on_request_dismiss_dialog();
+            child.force_close();
+        } else {
+            child.request_close();
+        }
+        child.schedule_forced_close();
+    }
     void schedule_forced_close();
     virtual Core::AnonymousBuffer system_theme() override { return m_theme; }
     virtual Optional<ScreenRects> screen_rects() const override;
