@@ -305,6 +305,7 @@ private:
         u64 session_id { 0 };
         Vector<NonnullRefPtr<WebContentPage>> pages;
         NonnullRefPtr<WebContentPage> element_page;
+        // A click that did not go through after this was not taken in time.
         MonotonicTime deadline;
     };
 
