@@ -2582,6 +2582,10 @@ void ZweipunktWebView::did_prepare_hint_activation(WebContentPage& page, u64 req
         send_hint_error("the labels were tampered with, so nothing was activated"sv, session_id);
         return;
     }
+    if (action == "dialog"sv) {
+        send_hint_error("a dialog holds the page up, so nothing was activated"sv, session_id);
+        return;
+    }
     if (action != "click"sv) {
         send_hint_error("the element to activate is gone or covered"sv, session_id);
         return;
