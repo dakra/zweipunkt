@@ -40,13 +40,8 @@ public:
 
     void close_child_web_views()
     {
-        for (auto& child : m_child_web_views) {
-            // Children sharing a crashed WebContent process are discarded by their pending crash callbacks.
-            if (!child->handle().is_empty() && child->page().is_open()) {
-                child->request_close();
-                child->schedule_forced_close();
-            }
-        }
+        for (auto& child : m_child_web_views)
+            close_child_web_view(*child);
     }
 
     void disconnect_child_crash_handlers()
@@ -64,6 +59,14 @@ protected:
     void propagate_web_content_crash(WebContentCrashReason);
     HeadlessWebView& adopt_child_web_view(NonnullOwnPtr<HeadlessWebView>);
     void discard_child_web_view(HeadlessWebView&);
+    static void close_child_web_view(HeadlessWebView& child)
+    {
+        // Children sharing a crashed WebContent process are discarded by their pending crash callbacks.
+        if (!child.handle().is_empty() && child.page().is_open()) {
+            child.request_close();
+            child.schedule_forced_close();
+        }
+    }
     void schedule_forced_close();
     virtual Core::AnonymousBuffer system_theme() override { return m_theme; }
     virtual Optional<ScreenRects> screen_rects() const override;
