@@ -15,8 +15,8 @@ namespace WebView {
 inline constexpr auto ZWEIPUNKT_VERSION = "0.2.0"sv;
 
 // The commit of Ladybird's master branch that this branch is based on, and the day of that commit.
-inline constexpr auto ZWEIPUNKT_LADYBIRD_COMMIT = "3056c211b1f"sv;
-inline constexpr auto ZWEIPUNKT_LADYBIRD_DATE = "2026-12-19"sv;
+inline constexpr auto ZWEIPUNKT_LADYBIRD_COMMIT = "edfdd5973c3"sv;
+inline constexpr auto ZWEIPUNKT_LADYBIRD_DATE = "2026-12-22"sv;
 
 // What --version prints and a client reads in the welcome.
 inline String zweipunkt_version_string()
