@@ -43,6 +43,7 @@
 #include <LibWeb/Painting/BoxViews.h>
 #include <LibWeb/SVG/SVGAElement.h>
 #include <LibWeb/Selection/Selection.h>
+#include <WebContent/PageElements.h>
 #include <WebContent/PageHints.h>
 
 namespace WebContent::PageHints {
@@ -957,6 +958,10 @@ static bool label_is_intact(State const& state, UniqueNodeID element_id)
 JsonValue prepare_activation(Web::Page& page, UniqueNodeID node_id)
 {
     JsonObject answer;
+    if (page.has_pending_dialog()) {
+        answer.set("action"sv, "dialog"sv);
+        return answer;
+    }
     answer.set("action"sv, "none"sv);
 
     auto state = states().find(page.client().id());
@@ -980,7 +985,9 @@ JsonValue prepare_activation(Web::Page& page, UniqueNodeID node_id)
     if (!hit_point.has_value())
         return answer;
 
-    if (is_text_field(*element)) {
+    // NB: While a script waits, as for a synchronous request, a handler of the focus would run inside it. The events of
+    //     a click come once it is done.
+    if (is_text_field(*element) && !PageElements::what_holds_up(page).has_value()) {
         // The user chose the field, as with a click.
         Web::HTML::Window::run_activation_notification_steps(element->document());
         Web::DOM::RustFFI::rust_html_run_focusing_steps(element, nullptr, Web::DOM::RustFFI::FocusTrigger::Other, Web::DOM::RustFFI::ScrollIntoViewOnFocus::No, Web::DOM::RustFFI::RequestedFocusVisibility::Unspecified);
