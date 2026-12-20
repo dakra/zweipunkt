@@ -4061,8 +4061,13 @@ void ZweipunktWebView::report_blocked_popup(u64 popup_view_id, Optional<URL::URL
 
     // Deferred, as the popup may be the view whose callback this is.
     Core::deferred_invoke([weak_this = make_weak_ptr<ZweipunktWebView>()] {
-        if (weak_this)
-            weak_this->close_child_web_views();
+        if (!weak_this)
+            return;
+        // Windows that still wait for their URL stay. One that a popup opened is not watched, and closes too.
+        for (auto& child : weak_this->m_child_web_views) {
+            if (!weak_this->m_popup_timers.contains(child->view_id()))
+                close_child_web_view(*child);
+        }
     });
 }
 
