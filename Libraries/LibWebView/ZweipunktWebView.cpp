@@ -1546,10 +1546,7 @@ void ZweipunktWebView::handle_history(JsonObject const& object)
         send_error(wait.error().string_literal(), move(request));
         return;
     }
-    auto const& history = traversable().session_history();
-    auto steps = history.used_steps();
-    auto step = static_cast<i64>(steps.find_first_index(history.current_step()).value_or(0)) + delta;
-    if (step < 0 || step >= static_cast<i64>(steps.size())) {
+    if (!traversable().session_history().step_at_delta(delta).has_value()) {
         send_error(wire_formatted("the history has no page {} {}", abs(delta), delta < 0 ? "back"sv : "forward"sv), move(request));
         return;
     }
