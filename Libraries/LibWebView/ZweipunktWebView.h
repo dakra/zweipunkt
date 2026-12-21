@@ -32,7 +32,7 @@ class ZweipunktServer;
 // input and commands, and what a browser window would ask its user goes to the client as requests it answers.
 class WEBVIEW_API ZweipunktWebView final : public HeadlessWebView {
 public:
-    static NonnullOwnPtr<ZweipunktWebView> create(Core::AnonymousBuffer theme, Web::DevicePixelSize, double device_pixel_ratio, ZweipunktServer&, u32 id, Optional<CanonicalTraversable&> = {});
+    static NonnullOwnPtr<ZweipunktWebView> create(Core::AnonymousBuffer theme, Web::DevicePixelSize, double device_pixel_ratio, IsPrivate, ZweipunktServer&, u32 id, Optional<CanonicalTraversable&> = {});
     virtual ~ZweipunktWebView() override;
 
     u32 id() const { return m_id; }
@@ -317,7 +317,7 @@ private:
         Cancelled,
     };
 
-    ZweipunktWebView(Core::AnonymousBuffer theme, Web::DevicePixelSize, double device_pixel_ratio, ZweipunktServer&, u32 id);
+    ZweipunktWebView(Core::AnonymousBuffer theme, Web::DevicePixelSize, double device_pixel_ratio, IsPrivate, ZweipunktServer&, u32 id);
 
     // ^ViewImplementation
     virtual void did_accept_presented_backing_store(i32 bitmap_id, Gfx::IntRect damage_rect) override;
