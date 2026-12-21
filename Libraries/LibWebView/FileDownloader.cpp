@@ -28,8 +28,8 @@
 #include <LibWebView/DownloadSegmentation.h>
 #include <LibWebView/DownloadStore.h>
 #include <LibWebView/FileDownloader.h>
-#include <LibWebView/PartitionedRequestServerClient.h>
 #include <LibWebView/RequestServerManager.h>
+#include <LibWebView/UIRequestSession.h>
 
 #if defined(AK_OS_MACOS)
 #    include <LibWebView/QuarantineMacOS.h>
@@ -102,18 +102,21 @@ private:
 struct FileDownloader::ActiveDownload {
     AK_ALLOC_WITH_KMALLOC;
 
-    ActiveDownload(NonnullOwnPtr<Core::File> file, LexicalPath temporary_destination)
-        : file(move(file))
+    ActiveDownload(IsPrivate is_private, NonnullOwnPtr<Core::File> file, LexicalPath temporary_destination)
+        : request_session(is_private)
+        , file(move(file))
         , temporary_destination(move(temporary_destination))
     {
         segments.empend();
     }
 
     explicit ActiveDownload(LexicalPath temporary_destination)
-        : temporary_destination(move(temporary_destination))
+        : request_session(IsPrivate::No)
+        , temporary_destination(move(temporary_destination))
     {
     }
 
+    UIRequestSession request_session;
     Vector<Segment> segments;
     RefPtr<AdoptedResponseObserver> response_observer;
     OwnPtr<Core::File> file;
@@ -137,7 +140,6 @@ struct FileDownloader::ActiveDownload {
     HTTP::Cookie::SameSiteContext same_site_context { HTTP::Cookie::SameSiteContext::same_site() };
     // That of the request that started a download in a page, unless it was a top-level navigation.
     Optional<HTTP::NetworkIsolationKey> network_isolation_key;
-    RefPtr<PartitionedRequestServerClient> partitioned_client;
     RequestCredentials credentials { RequestCredentials::Include };
     DownloadRangeSupport range_support;
     bool segmentation_abandoned { false };
@@ -253,7 +255,7 @@ void FileDownloader::start_download_request(u64 download_id, URL::URL const& url
     auto request_headers = HTTP::HeaderList::create();
     request_headers->set({ "User-Agent"sv, Web::default_user_agent });
 
-    auto request = start_own_request(download->is_private, *active, *request_headers, HTTP::CacheMode::Default, 0);
+    auto request = start_own_request(*active, *request_headers, HTTP::CacheMode::Default, 0);
     if (request.is_error()) {
         fail_download(download_id, MUST(String::formatted("Unable to launch RequestServer: {}", request.error())));
         return;
@@ -266,18 +268,9 @@ void FileDownloader::start_download_request(u64 download_id, URL::URL const& url
     attach_request_to_download(download_id, 0, request.release_value().release_nonnull());
 }
 
-ErrorOr<RefPtr<Requests::Request>> FileDownloader::start_own_request(IsPrivate is_private, ActiveDownload& active, HTTP::HeaderList const& headers, HTTP::CacheMode cache_mode, u32 segment_index)
+ErrorOr<RefPtr<Requests::Request>> FileDownloader::start_own_request(ActiveDownload& active, HTTP::HeaderList const& headers, HTTP::CacheMode cache_mode, u32 segment_index)
 {
-    RefPtr<Requests::RequestClient> client;
-    if (auto const& key = active.network_isolation_key; key.has_value()) {
-        if (!active.partitioned_client || !active.partitioned_client->client().is_open()) {
-            NavigationRequestSites sites { .top_level_site = key->top_level_site, .frame_site = key->frame_site };
-            active.partitioned_client = TRY(PartitionedRequestServerClient::connect(*Application::session_for_new_view(is_private), move(sites), {}));
-        }
-        client = active.partitioned_client->client();
-    } else {
-        client = TRY(Application::request_server_client(is_private));
-    }
+    auto client = TRY(active.request_session.client(active.network_isolation_key));
 
     // NB: A restored download has no key, so which cookies a third-party context had is unknown.
     auto has_unknown_partition = !active.network_isolation_key.has_value() && active.same_site_context.status == HTTP::Cookie::SameSiteStatus::CrossSite && !active.same_site_context.is_top_level_navigation;
@@ -663,7 +656,7 @@ void FileDownloader::start_segment_request(u64 download_id, size_t segment_index
 
     segment.request_is_ranged = true;
 
-    auto request = start_own_request(download->is_private, *active, *request_headers, HTTP::CacheMode::NoStore, static_cast<u32>(segment_index));
+    auto request = start_own_request(*active, *request_headers, HTTP::CacheMode::NoStore, static_cast<u32>(segment_index));
     if (request.is_error()) {
         fail_download(download_id, MUST(String::formatted("Unable to launch RequestServer: {}", request.error())));
         return;
@@ -1015,7 +1008,7 @@ FileDownloader::ActiveDownload* FileDownloader::create_active_download(Download 
     auto file = file_or_error.release_value();
     mark_as_downloaded(*file, temporary_destination, download.is_private);
 
-    auto active = make<ActiveDownload>(move(file), temporary_destination);
+    auto active = make<ActiveDownload>(download.is_private, move(file), temporary_destination);
     active->may_replace_destination = may_replace_destination == MayReplaceDestination::Yes;
     m_active_downloads.set(download_id, move(active));
 

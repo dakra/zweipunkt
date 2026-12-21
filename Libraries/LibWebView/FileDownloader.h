@@ -150,7 +150,7 @@ private:
     ActiveDownload* active_download(u64 id);
     ActiveDownload* create_active_download(Download const&, MayReplaceDestination);
     void start_download_request(u64 id, URL::URL const&);
-    static ErrorOr<RefPtr<Requests::Request>> start_own_request(IsPrivate, ActiveDownload&, HTTP::HeaderList const&, HTTP::CacheMode, u32 segment_index);
+    static ErrorOr<RefPtr<Requests::Request>> start_own_request(ActiveDownload&, HTTP::HeaderList const&, HTTP::CacheMode, u32 segment_index);
     void follow_download_redirect(u64 id, HTTP::HeaderList const&);
     void attach_request_to_download(u64 id, size_t segment_index, NonnullRefPtr<Requests::Request>,
         ResponseFinished = {});
