@@ -91,7 +91,7 @@ public:
     // A view for a window a page of the opener opens, on the traversable the engine made for it, or for a tab, without
     // a traversable. Returns null, making no view, unless the client takes views that pages open, the server has fewer
     // than its maximum of views, and the other views leave room for one of the opener's size.
-    ZweipunktWebView* open_view(Badge<ZweipunktWebView>, ZweipunktWebView& opener, Optional<CanonicalTraversable&>);
+    ZweipunktWebView* open_view(Badge<ZweipunktWebView>, ZweipunktWebView& opener, IsPrivate, Optional<CanonicalTraversable&>);
 
 private:
     struct ClientState {
@@ -135,8 +135,9 @@ private:
     // its name.
     bool reaches(JsonValue const& request, ZweipunktWebView const&) const;
     ZweipunktWebView* view_of(ViewImplementation const*);
-    ZweipunktWebView& create_view(Web::DevicePixelSize, double device_pixel_ratio, Optional<CanonicalTraversable&> = {});
+    ZweipunktWebView& create_view(Web::DevicePixelSize, double device_pixel_ratio, IsPrivate, Optional<CanonicalTraversable&> = {});
     void remove_view(u32 view_id);
+    void end_unused_private_session();
     void connection_wrote();
     void client_went_away();
     void shut_down();
@@ -149,6 +150,8 @@ private:
     Vector<NonnullOwnPtr<ZweipunktWebView>> m_views;
     // The views their pages closed, which go once the callbacks they are closed from have returned.
     Vector<NonnullOwnPtr<ZweipunktWebView>> m_closing_views;
+    // The session of the private views, which ends without an owner. The server is one, as a download can outlast them.
+    RefPtr<BrowsingSession> m_private_session;
     u32 m_next_view_id { 1 };
     ZweipunktFrameTurns m_frame_turns;
     u64 m_next_request_id { 1 };

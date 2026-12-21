@@ -11,6 +11,7 @@
 #include <LibDatabase/Database.h>
 #include <LibFileSystem/FileSystem.h>
 #include <LibWebView/Application.h>
+#include <LibWebView/BrowsingSession.h>
 #include <LibWebView/FaviconStore.h>
 #include <LibWebView/URL.h>
 #include <LibWebView/ZweipunktProtocol.h>
@@ -86,7 +87,7 @@ ErrorOr<NonnullOwnPtr<ZweipunktServer>> ZweipunktServer::create(Core::AnonymousB
         auto width = clamp(options.window_width, 1, ZweipunktProtocol::maximum_viewport_dimension);
         auto height = min(clamp(options.window_height, 1, ZweipunktProtocol::maximum_viewport_dimension), static_cast<int>(ZweipunktProtocol::maximum_viewport_area / width));
         auto device_pixel_ratio = clamp(options.device_pixel_ratio, ZweipunktProtocol::minimum_device_pixel_ratio, ZweipunktProtocol::maximum_device_pixel_ratio);
-        auto& view = server->create_view({ width, height }, device_pixel_ratio);
+        auto& view = server->create_view({ width, height }, device_pixel_ratio, IsPrivate::No);
         view.load_from_browser_ui(options.urls.first());
     }
     return server;
@@ -177,6 +178,8 @@ ZweipunktServer::~ZweipunktServer()
         Core::EventLoop::unregister_signal(id);
     m_views.clear();
     m_closing_views.clear();
+    if (auto private_session = exchange(m_private_session, nullptr))
+        private_session->remove_browsing_owner();
     m_transport->shutdown();
     s_the_server = nullptr;
 }
@@ -350,6 +353,10 @@ void ZweipunktServer::download_updated(FileDownloader::Download const& download)
     auto message = download_description(download);
     message.set("type"sv, "download"sv);
     send(message);
+
+    // NB: Ending the private session forgets its downloads, which the downloader is not to do while it tells of one.
+    if (download.is_private == IsPrivate::Yes && !FileDownloader::status_is_active(download.status))
+        Core::deferred_invoke([this] { end_unused_private_session(); });
 }
 
 void ZweipunktServer::download_removed(u64 id, IsPrivate)
@@ -365,7 +372,8 @@ void ZweipunktServer::handle_download_command(StringView type, JsonObject const&
 {
     auto& file_downloader = Application::the().file_downloader();
     if (type == "clear_downloads"sv) {
-        (void)file_downloader.prune_inactive_downloads(IsPrivate::No);
+        file_downloader.prune_inactive_downloads(IsPrivate::No);
+        file_downloader.prune_inactive_downloads(IsPrivate::Yes);
         return;
     }
 
@@ -597,16 +605,21 @@ void ZweipunktServer::view_did_close(Badge<ZweipunktWebView>, u32 view_id)
     Core::deferred_invoke([this, view_id] {
         m_closing_views.remove_first_matching([&](auto const& view) { return view->id() == view_id; });
     });
+    end_unused_private_session();
 }
 
-ZweipunktWebView& ZweipunktServer::create_view(Web::DevicePixelSize size, double device_pixel_ratio, Optional<CanonicalTraversable&> traversable)
+ZweipunktWebView& ZweipunktServer::create_view(Web::DevicePixelSize size, double device_pixel_ratio, IsPrivate is_private, Optional<CanonicalTraversable&> traversable)
 {
     VERIFY(m_views.size() < m_maximum_views);
-    m_views.append(ZweipunktWebView::create(m_theme, size, device_pixel_ratio, *this, m_next_view_id++, traversable));
+    m_views.append(ZweipunktWebView::create(m_theme, size, device_pixel_ratio, is_private, *this, m_next_view_id++, traversable));
+    if (is_private == IsPrivate::Yes && !m_private_session) {
+        m_private_session = m_views.last()->session();
+        m_private_session->add_browsing_owner();
+    }
     return *m_views.last();
 }
 
-ZweipunktWebView* ZweipunktServer::open_view(Badge<ZweipunktWebView>, ZweipunktWebView& opener, Optional<CanonicalTraversable&> traversable)
+ZweipunktWebView* ZweipunktServer::open_view(Badge<ZweipunktWebView>, ZweipunktWebView& opener, IsPrivate is_private, Optional<CanonicalTraversable&> traversable)
 {
     // The window of a view that no client is shown is hidden as that view is, and no client has to take it.
     auto is_hidden = !opener.is_visible_to_client();
@@ -622,7 +635,7 @@ ZweipunktWebView* ZweipunktServer::open_view(Badge<ZweipunktWebView>, ZweipunktW
         return nullptr;
     }
 
-    auto& view = create_view(opener.viewport_size(), opener.device_pixel_ratio(), traversable);
+    auto& view = create_view(opener.viewport_size(), opener.device_pixel_ratio(), is_private, traversable);
     view.did_get_opened_by(opener.id());
     view.set_owner(opener.owner());
     opener.did_open_view(view.id());
@@ -649,6 +662,23 @@ void ZweipunktServer::remove_view(u32 view_id)
 {
     m_views.remove_first_matching([&](auto const& view) { return view->id() == view_id; });
     m_frame_turns.stop_sending(view_id);
+    end_unused_private_session();
+}
+
+// The private session ends with the last private view, or once the downloads of its pages that go on then are over, so
+// that the next private view begins another. The views that the server is closing keep it until they are gone.
+void ZweipunktServer::end_unused_private_session()
+{
+    if (!m_private_session)
+        return;
+    if (any_of(m_views, [](auto const& view) { return view->is_private() == IsPrivate::Yes; }))
+        return;
+    for (auto const& download : Application::the().file_downloader().downloads_of_session(IsPrivate::Yes)) {
+        if (FileDownloader::status_is_active(download.status))
+            return;
+    }
+    Application::the().reset_private_browsing_session();
+    exchange(m_private_session, nullptr)->remove_browsing_owner();
 }
 
 void ZweipunktServer::handle_control(JsonObject const& message)
@@ -942,6 +972,7 @@ JsonObject ZweipunktServer::welcome() const
     features.must_append("network_requests"sv);
     features.must_append("fill_keys"sv);
     features.must_append("covered_by"sv);
+    features.must_append("private_views"sv);
     welcome.set("features"sv, move(features));
     welcome.set("max_views"sv, static_cast<u64>(m_maximum_views));
     return welcome;
@@ -974,7 +1005,8 @@ void ZweipunktServer::handle_create_view(JsonObject const& message)
         }
     }
 
-    auto& view = create_view(viewport.value().size, viewport.value().device_pixel_ratio);
+    auto is_private = message.get_bool("private"sv).value_or(false) ? IsPrivate::Yes : IsPrivate::No;
+    auto& view = create_view(viewport.value().size, viewport.value().device_pixel_ratio, is_private);
 
     // The client did not ask for a view that a control connection makes: it hears of it, and shows it or does not.
     auto connection = control_connection_of(request);

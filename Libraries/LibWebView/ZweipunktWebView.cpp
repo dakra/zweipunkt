@@ -218,9 +218,9 @@ static ErrorOr<ByteString> write_private_file(Optional<ByteString> const& path, 
     return written_path;
 }
 
-NonnullOwnPtr<ZweipunktWebView> ZweipunktWebView::create(Core::AnonymousBuffer theme, Web::DevicePixelSize viewport_size, double device_pixel_ratio, ZweipunktServer& server, u32 id, Optional<CanonicalTraversable&> traversable)
+NonnullOwnPtr<ZweipunktWebView> ZweipunktWebView::create(Core::AnonymousBuffer theme, Web::DevicePixelSize viewport_size, double device_pixel_ratio, IsPrivate is_private, ZweipunktServer& server, u32 id, Optional<CanonicalTraversable&> traversable)
 {
-    auto view = adopt_own(*new ZweipunktWebView(move(theme), viewport_size, device_pixel_ratio, server, id));
+    auto view = adopt_own(*new ZweipunktWebView(move(theme), viewport_size, device_pixel_ratio, is_private, server, id));
     // NB: update_visibility() says when the page renders.
     MUST(view->initialize_tab(Web::HTML::VisibilityState::Hidden, traversable));
     view->set_presents_from_cpu_memory(true);
@@ -229,9 +229,9 @@ NonnullOwnPtr<ZweipunktWebView> ZweipunktWebView::create(Core::AnonymousBuffer t
     return view;
 }
 
-ZweipunktWebView::ZweipunktWebView(Core::AnonymousBuffer theme, Web::DevicePixelSize viewport_size, double device_pixel_ratio, ZweipunktServer& server, u32 id)
+ZweipunktWebView::ZweipunktWebView(Core::AnonymousBuffer theme, Web::DevicePixelSize viewport_size, double device_pixel_ratio, IsPrivate is_private, ZweipunktServer& server, u32 id)
     // NB: Nobody is shown the headless view that stands in for a window that the server refuses a view.
-    : HeadlessWebView(move(theme), viewport_size, IsPrivate::No, IsShownToAUser::No)
+    : HeadlessWebView(move(theme), viewport_size, is_private, IsShownToAUser::No)
     , m_server(server)
     , m_id(id)
 {
@@ -521,7 +521,7 @@ ZweipunktWebView::ZweipunktWebView(Core::AnonymousBuffer theme, Web::DevicePixel
     };
 
     on_new_web_view = [this](auto, auto, CanonicalTraversable& traversable) {
-        if (auto* view = m_server.open_view({}, *this, traversable))
+        if (auto* view = m_server.open_view({}, *this, this->is_private(), traversable))
             return view->handle();
         // Otherwise the page gets the window it asked for, which nobody is shown and which closes once its URL is known.
         auto& popup = adopt_child_web_view(HeadlessWebView::create_child(*this, traversable, IsOwnedByParent::No, m_is_shown_to_a_user));
@@ -906,6 +906,8 @@ JsonObject ZweipunktWebView::description() const
     object.set("dpr"sv, m_device_pixel_ratio);
     if (m_owner.has_value())
         object.set("owner"sv, wire_text(*m_owner));
+    if (is_private() == IsPrivate::Yes)
+        object.set("private"sv, true);
     return object;
 }
 
@@ -4006,7 +4008,7 @@ void ZweipunktWebView::insert_clipboard_item(Web::Clipboard::SystemClipboardItem
 // Otherwise it is not shown: the client learns the URL, and may open it in a view.
 ViewImplementation* ZweipunktWebView::create_view_for_new_tab_or_window(IsPrivate is_private)
 {
-    if (auto* opened = m_server.open_view({}, *this, {}))
+    if (auto* opened = m_server.open_view({}, *this, is_private, {}))
         return opened;
     auto* view = HeadlessWebView::create_view_for_new_tab_or_window(is_private);
     if (view)
@@ -4016,11 +4018,15 @@ ViewImplementation* ZweipunktWebView::create_view_for_new_tab_or_window(IsPrivat
 
 void ZweipunktWebView::did_visit_page(URL::URL const& url, Optional<String> const& title, HistoryVisitTransition transition)
 {
+    if (is_private() == IsPrivate::Yes)
+        return;
     m_server.history_store().record_visit(url, title, UnixDateTime::now(), transition);
 }
 
 void ZweipunktWebView::did_change_visited_page_title(URL::URL const& url, String const& title)
 {
+    if (is_private() == IsPrivate::Yes)
+        return;
     m_server.history_store().update_title(url, title);
 }
 
