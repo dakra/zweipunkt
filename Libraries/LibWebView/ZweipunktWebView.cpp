@@ -1310,6 +1310,25 @@ void ZweipunktWebView::set_viewport(JsonObject const& object)
     send(done);
 }
 
+void ZweipunktWebView::set_media_features(JsonObject const& object)
+{
+    auto request = echoed(object, "request"sv);
+    if (!m_owner.has_value()) {
+        send_error("no control connection made the view, so its media features stay as they are"sv, move(request));
+        return;
+    }
+    auto overrides = ZweipunktProtocol::media_features_from(object, preference_overrides());
+    if (overrides.is_error()) {
+        send_error(overrides.error().string_literal(), move(request));
+        return;
+    }
+    set_preference_overrides(overrides.value());
+    auto done = message("done"sv);
+    done.set("request"sv, move(request));
+    ZweipunktProtocol::add_media_features(done, preference_overrides());
+    send(done);
+}
+
 void ZweipunktWebView::handle_message(StringView type, JsonObject const& object)
 {
     if (type == "frame_ack"sv) {
@@ -1323,6 +1342,8 @@ void ZweipunktWebView::handle_message(StringView type, JsonObject const& object)
             commit_text_from_input_method(Utf16String::from_utf8(*text));
     } else if (type == "set_viewport"sv) {
         set_viewport(object);
+    } else if (type == "set_media_features"sv && ZweipunktServer::control_connection_of(echoed(object, "request"sv)).has_value()) {
+        set_media_features(object);
     } else if (type == "set_visibility"sv) {
         m_visible_to_client = object.get_bool("visible"sv).value_or(true);
         update_visibility();
