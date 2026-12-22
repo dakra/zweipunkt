@@ -61,6 +61,7 @@
 #include <LibWeb/Layout/LayoutRustFFI.h>
 #include <LibWeb/Layout/Node.h>
 #include <LibWeb/Page/EventHandler.h>
+#include <LibWeb/Page/GuardedClick.h>
 #include <LibWeb/Page/Page.h>
 #include <LibWeb/Painting/BoxViews.h>
 #include <LibWeb/Painting/ScrollSnap.h>
@@ -2722,7 +2723,8 @@ void EventHandler::run_mousedown_default_actions(Layout::BegunRead const& read, 
         return;
 
     if (button == UIEvents::MouseButton::Middle) {
-        if (!m_navigable->page().enable_autoscroll())
+        // NB: Nothing would end the scroll that a click of the browser's own begins.
+        if (!m_navigable->page().enable_autoscroll() || has_guarded_press(m_navigable->page().client().id()))
             return;
 
         auto hit = document.hit_test(read, visual_viewport_position);
@@ -2912,6 +2914,10 @@ void EventHandler::maybe_show_context_menu(GC::Ref<DOM::Node> node, MouseEventCo
         if (!result)
             return;
     }
+
+    // NB: The menu of a click of the browser's own would open for a user who clicked nothing.
+    if (has_guarded_press(m_navigable->page().client().id()))
+        return;
 
     // AD-HOC: The context menu will consume our mouseup on macOS, and it seems that Chromium allows the mouseup to be
     //         eaten by the context menu. Doing this prevents us from ignoring the cursor leaving the window when the
