@@ -974,6 +974,7 @@ JsonObject ZweipunktServer::welcome() const
     features.must_append("covered_by"sv);
     features.must_append("private_views"sv);
     features.must_append("control_pointer"sv);
+    features.must_append("network_documents"sv);
     welcome.set("features"sv, move(features));
     welcome.set("max_views"sv, static_cast<u64>(m_maximum_views));
     return welcome;
