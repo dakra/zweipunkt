@@ -712,14 +712,14 @@ void NavigationParamsCreation::continue_after_response()
     fetch_the_next_response();
 }
 
-// DevTools shows the RequestServer requests of the navigation in the navigable's tab, of those that start while it
-// inspects the tab.
+// The view of the navigable's tab is told of the RequestServer requests of the navigation, of those that start while it
+// takes them, as DevTools shows them while it inspects the tab.
 void NavigationParamsCreation::report_transport_activity(Web::Fetch::Engine::Event::TransportActivity const& activity)
 {
     auto view = m_navigable.top_level_traversable().view();
     if (!view.has_value())
         return;
-    if (activity.activity.has<Web::Fetch::Engine::Event::TransportActivity::RequestStarted>() && view->has_devtools_client())
+    if (activity.activity.has<Web::Fetch::Engine::Event::TransportActivity::RequestStarted>() && view->takes_navigation_requests())
         m_devtools_request_ids.set(activity.transport_id, view->allocate_ui_process_network_request_id());
     auto request_id = activity.activity.has<Web::Fetch::Engine::Event::TransportActivity::RequestFinished>()
         ? m_devtools_request_ids.take(activity.transport_id)

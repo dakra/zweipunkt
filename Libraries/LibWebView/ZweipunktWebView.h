@@ -365,6 +365,8 @@ private:
     virtual void did_change_state() override;
     virtual void prepare_page_for_navigable(WebContentPage&) override;
     virtual void set_devtools_network_event_hooks(NetworkEventHooks) override;
+    // NB: The process of a document sends the whole body of its response for these, which only a view with an owner keeps.
+    virtual bool takes_navigation_requests() const override { return has_devtools_client() || m_owner.has_value(); }
     virtual void update_zoom() override;
     virtual void did_request_context_menu(ContextMenuRequest) override;
     virtual void insert_clipboard_item(Web::Clipboard::SystemClipboardItem) override;
@@ -583,6 +585,7 @@ private:
         bool asked_ahead { false };
     };
     void forget_requests_of_another_page();
+    void forget_requests_of_pages_under_way();
     void keep_failed_request(PageRequest const&, StringView how);
     void send_to_client(ConsoleMessage const&);
     void send_kept_console_messages_to_client();
@@ -606,6 +609,8 @@ private:
         String url;
         // What asked for it, when the page tells.
         Optional<String> initiator;
+        // Whether it is for a document of the view, of the page or of a frame.
+        bool is_for_document { false };
         UnixDateTime time;
         MonotonicTime began { MonotonicTime::now() };
         // The URL of the page that the view showed then.
@@ -631,7 +636,11 @@ private:
         size_t bytes() const;
         void drop_content();
     };
-    void did_start_network_request(u64 request_id, URL::URL const&, ByteString const& method, Vector<HTTP::Header> const&, ReadonlyBytes body, Optional<String> const& initiator);
+    enum class IsForDocument : u8 {
+        No,
+        Yes,
+    };
+    void did_start_network_request(u64 request_id, URL::URL const&, ByteString const& method, Vector<HTTP::Header> const&, ReadonlyBytes body, Optional<String> const& initiator, IsForDocument);
     void did_receive_network_response(u64 request_id, u32 status, Optional<String> const& reason, Vector<HTTP::Header> const&, Requests::CacheState);
     void did_receive_network_response_body(u64 request_id, ReadonlyBytes);
     void did_end_network_request(u64 request_id, u64 size, Optional<Requests::NetworkError> const&);
@@ -644,7 +653,8 @@ private:
     OrderedHashMap<u64, NetworkRequest> m_network_requests;
     size_t m_network_bytes { 0 };
     u64 m_network_request_count { 0 };
-    // The requests that have not ended, by the number that the process of the page gave them, the oldest first.
+    // The requests that have not ended, by the number that the process of the page gave them, or the Hub to those for a
+    // document, the oldest first.
     OrderedHashMap<u64, u64> m_network_requests_under_way;
     NetworkEventHooks m_devtools_network_event_hooks;
     MonotonicTime m_network_request_ended { MonotonicTime::now() };

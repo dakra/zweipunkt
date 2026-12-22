@@ -142,6 +142,7 @@ private:
     Variant<Web::HTML::NavigationResponseHandling, ResponseBodyBytesToRead> document_loading_result(Optional<ReadonlyBytes> resource_header) const;
     void load_document();
     void populate_document(Web::HTML::NavigationDocumentContent, IsNavigationFailure);
+    void report_end_of_request_whose_body_nobody_adopts();
     void end_population_before_deciding_response_handling();
     void did_decide_response_handling(Web::HTML::NavigationResponseHandling, Requests::RequestTimingInfo const* = nullptr);
     NavigationParams create_navigation_params_for_inline_content(URL::URL const&, Web::HTML::SandboxingFlagSet) const;

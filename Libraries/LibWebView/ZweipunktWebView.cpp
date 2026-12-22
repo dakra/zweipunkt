@@ -407,9 +407,12 @@ ZweipunktWebView::ZweipunktWebView(Core::AnonymousBuffer theme, Web::DevicePixel
         forget_requests_of_another_page();
         // NB: A process that connects anew for its requests numbers them from the start.
         m_page_requests.remove(request_id);
-        if (is_navigation_request)
+        if (is_navigation_request) {
+            if (m_owner.has_value())
+                did_start_network_request(request_id, url, method, headers, body, initiator_type, IsForDocument::Yes);
             return;
-        did_start_network_request(request_id, url, method, headers, body, initiator_type);
+        }
+        did_start_network_request(request_id, url, method, headers, body, initiator_type, IsForDocument::No);
         // NB: A request that the page gives up, as with abort() or by going to another page, has no end.
         if (m_page_requests.size() >= maximum_known_page_requests)
             m_page_requests.take_first();
@@ -448,7 +451,7 @@ ZweipunktWebView::ZweipunktWebView(Core::AnonymousBuffer theme, Web::DevicePixel
         // Nothing is left of the page that asked.
         withdraw_page_requests();
         m_page_requests.clear();
-        m_network_requests_under_way.clear();
+        forget_requests_of_pages_under_way();
         m_requests_failed_ahead.clear();
         end_hint_session(HintSessionEnd::Cancelled);
         m_hint_activations.clear();
@@ -1807,8 +1810,15 @@ void ZweipunktWebView::forget_requests_of_another_page()
         return;
     m_page_of_requests = &page();
     m_page_requests.clear();
-    m_network_requests_under_way.clear();
+    forget_requests_of_pages_under_way();
     m_requests_failed_ahead.clear();
+}
+
+// NB: The request for a document begins while the view still has the page of another process, and has a number of the
+//     Hub.
+void ZweipunktWebView::forget_requests_of_pages_under_way()
+{
+    m_network_requests_under_way.remove_all_matching([](auto request_id, auto) { return !is_ui_process_network_request_id(request_id); });
 }
 
 void ZweipunktWebView::keep_failed_request(PageRequest const& request, StringView how)
@@ -1972,9 +1982,10 @@ static bool append_to_body(ByteBuffer& body, ReadonlyBytes bytes)
     return !body.try_append(kept).is_error() && kept.size() == bytes.size();
 }
 
-void ZweipunktWebView::did_start_network_request(u64 request_id, URL::URL const& url, ByteString const& method, Vector<HTTP::Header> const& headers, ReadonlyBytes body, Optional<String> const& initiator)
+void ZweipunktWebView::did_start_network_request(u64 request_id, URL::URL const& url, ByteString const& method, Vector<HTTP::Header> const& headers, ReadonlyBytes body, Optional<String> const& initiator, IsForDocument is_for_document)
 {
     NetworkRequest request;
+    request.is_for_document = is_for_document == IsForDocument::Yes;
     request.method = ZweipunktProtocol::wire_text(method, 64);
     request.url = console_url(url);
     request.initiator = initiator.map([](auto const& initiator) { return ZweipunktProtocol::wire_text(initiator, 64); });
@@ -2052,7 +2063,7 @@ void ZweipunktWebView::did_end_network_request(u64 request_id, u64 size, Optiona
         request.duration = (MonotonicTime::now() - request.began).to_milliseconds();
         request.error = error.map([](auto error) { return MUST(String::from_utf8(Requests::network_error_to_string(error))); });
     });
-    if (m_network_requests_under_way.remove(request_id))
+    if (m_network_requests_under_way.remove(request_id) && !is_ui_process_network_request_id(request_id))
         m_network_request_ended = MonotonicTime::now();
 }
 
@@ -2090,6 +2101,8 @@ JsonObject ZweipunktWebView::network_request_entry(u64 number, NetworkRequest co
     entry.set("url"sv, request.url);
     if (request.initiator.has_value())
         entry.set("initiator"sv, *request.initiator);
+    if (request.is_for_document)
+        entry.set("document"sv, true);
     entry.set("time"sv, request.time.milliseconds_since_epoch());
     if (request.page != url_of_view)
         entry.set("page"sv, request.page);
@@ -3042,7 +3055,8 @@ bool ZweipunktWebView::awaits_requests(ElementRequest& element)
 {
     if (m_network_request_count == *element.requests_before)
         return false;
-    auto is_under_way = any_of(m_network_requests_under_way, [&](auto const& request) { return request.value > *element.requests_before; });
+    // NB: The load that a request for a document belongs to is waited for as such.
+    auto is_under_way = any_of(m_network_requests_under_way, [&](auto const& request) { return request.value > *element.requests_before && !is_ui_process_network_request_id(request.key); });
     if (!is_under_way && MonotonicTime::now() - m_network_request_ended >= request_settle_time)
         return false;
     if (MonotonicTime::now() - *element.input_over_at < request_wait_limit) {

@@ -474,15 +474,19 @@ void NavigationLoader::load_document()
     });
 }
 
-void NavigationLoader::end_population_before_deciding_response_handling()
+void NavigationLoader::report_end_of_request_whose_body_nobody_adopts()
 {
-    // NB: No process adopts the body, so none reports the request's end to DevTools.
     auto const* body_handle = response_body_handle();
     auto view = m_navigable ? m_navigable->top_level_traversable().view() : Optional<ViewImplementation&> {};
     if (body_handle && body_handle->devtools_request_id.has_value() && view.has_value()) {
         Web::Fetch::Engine::Event::TransportActivity::RequestFinished finished { .total_size = 0, .timing_info = {}, .network_error = Requests::NetworkError::Unknown };
         view->did_receive_network_activity(*body_handle->devtools_request_id, { .request_id = {}, .activity = move(finished) });
     }
+}
+
+void NavigationLoader::end_population_before_deciding_response_handling()
+{
+    report_end_of_request_whose_body_nobody_adopts();
     complete_population(nullptr);
 }
 
@@ -759,6 +763,7 @@ Optional<Web::HTML::NavigationErrorPage> NavigationLoader::check_whether_the_res
     // NB: The reserved environment never reached an agent, and populate_document() reports the failure.
     auto error = blocked_with->to_utf8();
     report_webdriver_bidi_response_end(error.bytes_as_string_view());
+    report_end_of_request_whose_body_nobody_adopts();
     release_response_body();
     navigation_params->response_body = Empty {};
     navigation_params->service_worker_response_body = nullptr;

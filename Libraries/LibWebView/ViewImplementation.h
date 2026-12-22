@@ -493,10 +493,12 @@ public:
     void stop_listening_for_host_cookie_changes();
     void notify_indexed_database_changed(JsonObject);
 
-    // Tells DevTools what happened to a RequestServer request of a navigation the UI process fetches for the view,
+    // Tells the view what happened to a RequestServer request of a navigation the UI process fetches for it,
     // under the id the view allocated for it.
     u64 allocate_ui_process_network_request_id() { return m_next_ui_process_network_request_id++; }
     bool has_devtools_client() const { return m_devtools_connected; }
+    // Whether the view is told of the requests of the navigations that begin now.
+    virtual bool takes_navigation_requests() const { return has_devtools_client(); }
     static bool is_ui_process_network_request_id(u64 request_id) { return request_id >= s_first_ui_process_network_request_id; }
     void did_receive_network_activity(u64 request_id, Web::Fetch::Engine::Event::TransportActivity const&);
     u64 add_indexed_database_change_listener(DevTools::DevToolsDelegate::OnIndexedDatabaseChange);

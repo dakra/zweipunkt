@@ -1296,14 +1296,15 @@ void WebContentPage::did_block_resource(URL::URL url, String kind)
 
 void WebContentPage::did_start_network_request(u64 request_id, URL::URL url, ByteString method, Vector<HTTP::Header> request_headers, ByteBuffer request_body, Optional<String> initiator_type, String referrer_policy, bool is_navigation_request, Web::Fetch::Infrastructure::RequestPriority priority)
 {
-    if (displays_tab()) {
+    // NB: Of the requests of the Hub a page reports only the body and the end.
+    if (displays_tab() && !ViewImplementation::is_ui_process_network_request_id(request_id)) {
         if (view().on_network_request_started)
             view().on_network_request_started(request_id, url, method, request_headers, move(request_body), move(initiator_type), move(referrer_policy), is_navigation_request, priority);
     }
 }
 
 // NB: A document that took over the response body of a navigation the Hub fetched reports the rest of it under the
-//     Hub's id for the request, to the tab whose DevTools show the navigation, which its page need not display.
+//     Hub's id for the request, to the tab whose view takes them, which its page need not display.
 Optional<ViewImplementation&> WebContentPage::view_for_network_activity(u64 request_id) const
 {
     if (displays_tab())
@@ -3722,7 +3723,7 @@ void WebContentPage::did_mutate_dom(Mutation mutation)
 
 void WebContentPage::did_receive_network_response_headers(u64 request_id, u32 status_code, Optional<String> reason_phrase, Vector<HTTP::Header> response_headers, Requests::CacheState cache_state)
 {
-    if (displays_tab()) {
+    if (displays_tab() && !ViewImplementation::is_ui_process_network_request_id(request_id)) {
         if (view().on_network_response_headers_received)
             view().on_network_response_headers_received(request_id, status_code, reason_phrase, response_headers, cache_state);
     }
