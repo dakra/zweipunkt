@@ -82,6 +82,10 @@ public:
     // The viewport area the view can have, with what the other views have.
     i64 viewport_area_left_for(ZweipunktWebView const*) const;
 
+    // The palette of the pages, which is light or dark as the client is.
+    Core::AnonymousBuffer const& theme() const { return m_theme; }
+    bool is_dark() const { return m_is_dark; }
+
     // Request ids and screenshot names are the server's, so that those of different views differ.
     u64 next_request_id() { return m_next_request_id++; }
     u64 next_screenshot_number() { return ++m_screenshots_taken; }
@@ -129,6 +133,7 @@ private:
     void handle_download_command(StringView type, JsonObject const&);
 
     void handle_request_browsing_history(JsonObject const&);
+    void handle_set_color_scheme(JsonObject const&);
 
     ZweipunktWebView* view_with_id(Optional<u32>);
     // Whether the sender of the request has the view: a control connection that asked for its own views has those of
@@ -143,6 +148,7 @@ private:
     void shut_down();
 
     Core::AnonymousBuffer m_theme;
+    bool m_is_dark { false };
     NonnullOwnPtr<ZweipunktTransport> m_transport;
     // NB: The views record their visits here until they are destroyed.
     NonnullOwnPtr<HistoryStore> m_history_store;

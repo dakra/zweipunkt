@@ -45,6 +45,8 @@ public:
     // frame.
     void client_changed();
     void client_went_away();
+    // The server has another palette for the pages.
+    void theme_did_change();
     // Nobody waits for the answers to what the connection asked any more.
     void control_connection_closed(u64 connection) { drop_requests_from(connection); }
     // The view of a control connection is hidden until the client shows it.
@@ -363,6 +365,7 @@ private:
     // ^ViewImplementation
     virtual void did_accept_presented_backing_store(i32 bitmap_id, Gfx::IntRect damage_rect) override;
     virtual void did_change_state() override;
+    virtual Core::AnonymousBuffer system_theme() override;
     virtual void prepare_page_for_navigable(WebContentPage&) override;
     virtual void set_devtools_network_event_hooks(NetworkEventHooks) override;
     // NB: The process of a document sends the whole body of its response for these, which only a view with an owner keeps.
@@ -407,6 +410,7 @@ private:
     void set_media_features(JsonObject const&);
     void request_cookies(JsonObject const&);
     void set_cookies(JsonObject const&);
+    void toggle_force_dark(JsonObject const&);
     void handle_mouse(JsonObject const&);
     void handle_key(JsonObject const&);
     void handle_history(JsonObject const&);

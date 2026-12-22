@@ -5,15 +5,19 @@
  */
 
 #include <AK/JsonArray.h>
+#include <AK/LexicalPath.h>
 #include <AK/StringBuilder.h>
 #include <LibCore/EventLoop.h>
 #include <LibCore/StandardPaths.h>
 #include <LibDatabase/Database.h>
 #include <LibFileSystem/FileSystem.h>
+#include <LibGfx/Palette.h>
+#include <LibGfx/SystemTheme.h>
 #include <LibWebView/Application.h>
 #include <LibWebView/BrowsingSession.h>
 #include <LibWebView/FaviconStore.h>
 #include <LibWebView/URL.h>
+#include <LibWebView/Utilities.h>
 #include <LibWebView/ZweipunktProtocol.h>
 #include <LibWebView/ZweipunktServer.h>
 #include <LibWebView/ZweipunktVersion.h>
@@ -731,6 +735,10 @@ void ZweipunktServer::handle_control(JsonObject const& message)
         handle_request_views(message);
         return;
     }
+    if (*type == "set_color_scheme"sv) {
+        handle_set_color_scheme(message);
+        return;
+    }
 
     auto view_id = message.get_u32("view"sv);
 
@@ -757,7 +765,8 @@ void ZweipunktServer::handle_control(JsonObject const& message)
         "reload"sv, "stop"sv, "history"sv, "zoom"sv, "find"sv, "find_step"sv, "edit"sv, "paste"sv,
         "request_selection"sv, "screenshot"sv, "eval"sv, "complete"sv, "click"sv, "fill"sv, "wait_for"sv,
         "wait_for_load"sv, "set_console"sv, "request_console"sv, "request_source"sv, "hints"sv, "hints_narrow"sv,
-        "hints_end"sv, "request_snapshot"sv, "press"sv, "hover"sv, "request_network"sv, "drag"sv, "wheel"sv
+        "hints_end"sv, "request_snapshot"sv, "press"sv, "hover"sv, "request_network"sv, "drag"sv, "wheel"sv,
+        "toggle_force_dark"sv
     };
     if (type->starts_with_bytes("hints"sv) && commands.contains_slow(type->bytes_as_string_view())) {
         // NB: An error that answers a hints message names the session it did.
@@ -984,9 +993,45 @@ JsonObject ZweipunktServer::welcome() const
     features.must_append("control_media_features"sv);
     if (m_has_control_cookies)
         features.must_append("control_cookies"sv);
+    features.must_append("color_scheme"sv);
+    features.must_append("force_dark"sv);
     welcome.set("features"sv, move(features));
     welcome.set("max_views"sv, static_cast<u64>(m_maximum_views));
     return welcome;
+}
+
+static ErrorOr<Core::AnonymousBuffer> load_theme(bool is_dark)
+{
+    auto path = LexicalPath::join(s_ladybird_resource_root, "themes"sv, is_dark ? "Dark.ini"sv : "Default.ini"sv);
+    auto theme = TRY(Gfx::load_system_theme(path.string()));
+    if (is_dark) {
+        // NB: The selection color of the dark theme is as dark as the pages are. The color is written to the buffer.
+        Gfx::Palette palette { Gfx::PaletteImpl::create_with_anonymous_buffer(theme) };
+        palette.set_color(Gfx::ColorRole::Selection, palette.light_selection());
+        palette.set_color(Gfx::ColorRole::DarkSelection, palette.light_selection());
+    }
+    return theme;
+}
+
+void ZweipunktServer::handle_set_color_scheme(JsonObject const& message)
+{
+    auto color_scheme = message.get_string("color_scheme"sv).value_or({});
+    if (!color_scheme.is_one_of("light"sv, "dark"sv)) {
+        send_error({}, "set_color_scheme needs color_scheme light or dark"sv, echoed(message, "request"sv));
+        return;
+    }
+    auto is_dark = color_scheme == "dark"sv;
+    if (is_dark == m_is_dark)
+        return;
+    auto theme = load_theme(is_dark);
+    if (theme.is_error()) {
+        send_error({}, ByteString::formatted("cannot read the {} theme: {}", color_scheme, theme.error()), echoed(message, "request"sv));
+        return;
+    }
+    m_theme = theme.release_value();
+    m_is_dark = is_dark;
+    for (auto& view : m_views)
+        view->theme_did_change();
 }
 
 void ZweipunktServer::handle_create_view(JsonObject const& message)
