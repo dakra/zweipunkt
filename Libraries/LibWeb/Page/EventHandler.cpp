@@ -3900,6 +3900,12 @@ void EventHandler::end_primary_press(Badge<Page>)
     stop_updating_selection();
 }
 
+void EventHandler::stop_auto_scroll(Badge<Page>)
+{
+    if (m_navigable->has_scrolling_work(HTML::ScrollingWork::HasAutoScroll))
+        HTML::web_navigable_scrolling_tear_down(m_navigable->scrolling(), HTML::ScrollingTeardown::AutoScroll);
+}
+
 void EventHandler::reset_mouse_input_tracking(Badge<Page>)
 {
     m_mouse_pointer.slider_drag.clear();

@@ -1,0 +1,170 @@
+<!DOCTYPE html>
+<script src="../../include.js"></script>
+<style>
+    body { margin: 0; }
+    iframe { display: block; width: 300px; height: 200px; border: 0; }
+</style>
+<script>
+    // A document of site A holds a frame of site B, which holds a frame of site A. One process hosts both documents of
+    // site A, and the events for the inner one pass the outer one first.
+    promiseTest(async () => {
+        const createFrame = async (name, hostname, body) => {
+            const url = new URL(
+                await httpTestServer().createEcho("GET", `/release-in-nested-iframe-${name}`, {
+                    status: 200,
+                    headers: { "Content-Type": "text/html" },
+                    body: `<!DOCTYPE html><style>
+                        body { margin: 0; font: 20px/20px monospace; }
+                        iframe { display: block; border: 0; }
+                    </style>${body}`,
+                })
+            );
+            url.hostname = hostname;
+            return url;
+        };
+        const hostnameOfA = uniqueLocalhostHostname("release-in-nested-iframe-a");
+        const hostnameOfB = uniqueLocalhostHostname("release-in-nested-iframe-b");
+        const inner = await createFrame(
+            "inner",
+            hostnameOfA,
+            `<div id="text">some text to select</div><div id="card" draggable="true">a card</div>
+            <div style="height: 2000px"></div><script>
+                let events = [];
+                for (const type of ["mousedown", "pointerup", "mouseup", "click", "dblclick", "dragstart", "dragend"])
+                    addEventListener(type, () => events.push(type));
+                // A middle press that is not cancelled scrolls the page.
+                addEventListener("mousedown", event => {
+                    if (event.button === 1) event.preventDefault();
+                });
+                addEventListener("message", event => {
+                    if (event.data === "start over") {
+                        scrollTo(0, 0);
+                        getSelection().removeAllRanges();
+                    }
+                    top.postMessage({ events, selection: getSelection().toString(), scrollY }, "*");
+                    events = [];
+                });
+                requestAnimationFrame(() => requestAnimationFrame(() => top.postMessage("ready", "*")));
+            <\/script>`
+        );
+        const middle = await createFrame(
+            "middle",
+            hostnameOfB,
+            `<div style="display: flex">
+                <iframe src="${inner}" width="240" height="100"></iframe>
+                <iframe src="${inner}" width="60" height="100"></iframe>
+            </div><script>
+                addEventListener("message", () => {
+                    top.postMessage("busy", "*");
+                    const end = performance.now() + 300;
+                    while (performance.now() < end);
+                });
+            <\/script>`
+        );
+        const outer = await createFrame("outer", hostnameOfA, `<iframe src="${middle}" width="300" height="150"></iframe>`);
+
+        const nextMessage = () =>
+            new Promise(resolve => addEventListener("message", event => resolve(event.data), { once: true }));
+        const ready = nextMessage().then(nextMessage);
+        const iframe = document.createElement("iframe");
+        iframe.src = outer;
+        document.body.appendChild(iframe);
+        await ready;
+        await animationFrame();
+        await animationFrame();
+
+        const { left, top: y } = iframe.getBoundingClientRect();
+        const send = (type, x, offset, options) =>
+            internals.mouseEventThroughUIProcess(type, left + x, y + offset, options);
+        const lines = [];
+        const report = async (what, request = "report") => {
+            const message = nextMessage();
+            iframe.contentWindow[0][0].postMessage(request, "*");
+            const { events, selection, scrollY } = await message;
+            lines.push(`${what}: ${events.join(" ")}, selected "${selection}"`);
+            return scrollY;
+        };
+
+        await send("mousemove", 1, 10);
+        await send("mousedown", 1, 10);
+        await send("mouseup", 1, 10);
+        await report("click");
+
+        await send("mousedown", 1, 10);
+        await send("mousemove", 50, 10, { buttons: 1 });
+        await send("mouseup", 50, 10);
+        await send("mousemove", 150, 10);
+        await report("selection");
+
+        for (const [where, offset] of [["site B", 125], ["the outer document of site A", 175]]) {
+            await send("mousedown", 1, 10);
+            await send("mousemove", 50, 10, { buttons: 1 });
+            await send("mouseup", 50, offset);
+            await send("mousemove", 150, 10);
+            await send("mousemove", 160, 10);
+            await report(`selection with the release over ${where}`);
+        }
+
+        await send("mousedown", 1, 10);
+        await send("mousemove", 50, 10, { buttons: 1 });
+        await send("mouseup", 50, 125);
+        await send("mousemove", 250, 10);
+        await send("mousedown", 250, 10);
+        await send("mouseup", 250, 10);
+        await send("mousemove", 150, 10);
+        await report("selection with the release over site B and a click in another frame");
+
+        await send("mousedown", 1, 10);
+        await send("mousemove", 50, 10, { buttons: 1 });
+        await send("mousedown", 50, 10, { button: 1, buttons: 5 });
+        await send("mouseup", 50, 125, { button: 0, buttons: 4 });
+        await send("mousemove", 150, 10, { buttons: 4 });
+        await send("mouseup", 150, 10, { button: 1 });
+        await report("selection with the release over site B and another button pressed");
+
+        // The second press passes the outer document while site B still holds the first release.
+        await send("mousedown", 1, 10);
+        const busy = nextMessage();
+        iframe.contentWindow[0].postMessage("be busy", "*");
+        await busy;
+        await Promise.all([
+            send("mouseup", 1, 10),
+            send("mousedown", 1, 10, { clickCount: 2 }),
+            send("mouseup", 1, 10, { clickCount: 2 }),
+        ]);
+        await report("double click");
+
+        await send("mousedown", 5, 30);
+        await send("mousemove", 30, 32, { buttons: 1 });
+        await send("mousemove", 60, 32, { buttons: 1 });
+        await send("mousedown", 60, 32, { button: 2, buttons: 3 });
+        await send("mouseup", 60, 32, { button: 0, buttons: 2 });
+        await send("mouseup", 60, 32, { button: 2, buttons: 0 });
+        await report("drag and drop with another button pressed");
+        await send("mousedown", 1, 10);
+        await send("mouseup", 1, 10);
+        await report("click after it");
+
+        await send("mousedown", 1, 10);
+        await send("mousemove", 50, 85, { buttons: 1 });
+        await send("mouseup", 50, 125);
+        const position = await report("selection at the edge with the release over site B");
+        for (let i = 0; i < 20; ++i) await animationFrame();
+        const laterPosition = await report("later");
+        lines.push(`scrolls on without a button: ${laterPosition !== position}`);
+
+        await send("mousemove", 50, 10);
+        await report("starting over", "start over");
+        await send("mousedown", 1, 10);
+        await send("mousemove", 50, 10, { buttons: 1 });
+        await send("mousedown", 50, 10, { button: 1, buttons: 5 });
+        await send("mouseup", 50, 10, { button: 1, buttons: 1 });
+        await send("mousemove", 50, 85, { buttons: 1 });
+        for (let i = 0; i < 20; ++i) await animationFrame();
+        await send("mouseup", 50, 85);
+        lines.push(`scrolls after a click of another button: ${(await report("selection at the edge")) > 0}`);
+
+        lines.forEach(line => println(line));
+        println(internals.dumpSiteIsolationProcessTree().trimEnd());
+    });
+</script>
