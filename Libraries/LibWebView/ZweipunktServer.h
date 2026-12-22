@@ -107,7 +107,7 @@ private:
         bool has_own_views_only { false };
     };
 
-    ZweipunktServer(Core::AnonymousBuffer theme, NonnullOwnPtr<ZweipunktTransport>, size_t maximum_views, NonnullOwnPtr<HistoryStore>);
+    ZweipunktServer(Core::AnonymousBuffer theme, NonnullOwnPtr<ZweipunktTransport>, BrowserOptions const&, NonnullOwnPtr<HistoryStore>);
 
     void handle_control(JsonObject const&);
     void handle_hello(JsonObject const&);
@@ -147,6 +147,8 @@ private:
     // NB: The views record their visits here until they are destroyed.
     NonnullOwnPtr<HistoryStore> m_history_store;
     size_t m_maximum_views { default_maximum_views };
+    // Whether control connections can read and set cookies.
+    bool m_has_control_cookies { false };
     Vector<NonnullOwnPtr<ZweipunktWebView>> m_views;
     // The views their pages closed, which go once the callbacks they are closed from have returned.
     Vector<NonnullOwnPtr<ZweipunktWebView>> m_closing_views;
