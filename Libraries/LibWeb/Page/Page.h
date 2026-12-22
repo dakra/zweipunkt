@@ -693,6 +693,11 @@ private:
     // Mouse events are hit-tested independently, so a release can target an ancestor document after a press began in
     // a child navigable. Retain the interaction owner separately from focus to clear its non-DOM input state.
     GC::Weak<HTML::LocalNavigable> m_mouse_event_tracking_navigable;
+    void end_tracked_press();
+    // The owner of a press whose release went to a frame of another process around it, which can forward the release to
+    // it. A new press can begin before that.
+    GC::Weak<HTML::LocalNavigable> m_navigable_awaiting_release;
+    bool end_press_awaiting_release(HTML::LocalNavigable& root);
     CSSPixelPoint m_locked_pointer_movement;
     bool m_is_handling_background_tab_click { false };
     // The navigable whose middle button scroll is running. It hears of every mouse event, wherever the pointer is.

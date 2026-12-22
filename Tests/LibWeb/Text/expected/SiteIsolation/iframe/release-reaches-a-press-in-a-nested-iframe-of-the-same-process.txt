@@ -1,0 +1,26 @@
+click: mousedown pointerup mouseup click, selected ""
+selection: mousedown pointerup mouseup click, selected "some"
+selection with the release over site B: mousedown, selected "some"
+selection with the release over the outer document of site A: mousedown, selected "some"
+selection with the release over site B and a click in another frame: mousedown, selected "some"
+selection with the release over site B and another button pressed: mousedown mousedown pointerup mouseup, selected "some"
+double click: mousedown pointerup mouseup click mousedown pointerup mouseup click dblclick, selected "some"
+drag and drop with another button pressed: mousedown dragstart dragend pointerup mouseup, selected "some"
+click after it: mousedown pointerup mouseup click, selected ""
+selection at the edge with the release over site B: mousedown, selected "some text to select
+a card
+"
+later: , selected "some text to select
+a card
+"
+scrolls on without a button: false
+starting over: , selected ""
+selection at the edge: mousedown mousedown mouseup pointerup mouseup click, selected "some text to select
+a card
+"
+scrolls after a click of another button: true
+WebContent#0
+  iframe#0: remote WebContent#1
+    iframe#0: remote WebContent#2
+      iframe#0: remote WebContent#1
+      iframe#1: remote WebContent#1

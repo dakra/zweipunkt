@@ -332,6 +332,8 @@ void Page::navigable_document_destroyed(Badge<DOM::Document>, HTML::LocalNavigab
     // NB: The tab's focused navigable outlives the documents it shows, and is cleared when it is itself destroyed.
     if (GC::Ref { navigable } == m_mouse_event_tracking_navigable.ptr())
         m_mouse_event_tracking_navigable = nullptr;
+    if (GC::Ref { navigable } == m_navigable_awaiting_release.ptr())
+        m_navigable_awaiting_release = nullptr;
 
     if (m_pending_non_blocking_dialog == PendingNonBlockingDialog::Select) {
         auto target = m_pending_non_blocking_dialog_target.ptr();
@@ -558,6 +560,24 @@ EventResult Page::handle_mouseup(HTML::LocalNavigable& root, DevicePixelPoint po
     // INTEROP: Releasing outside an iframe still ends selection and drag tracking in the child document where the
     //          interaction began, even when its mouseup went to another document.
     ScopeGuard reset_mouse_input_tracking = [&] {
+        if (buttons == 0 && end_press_awaiting_release(root))
+            return;
+        // NB: A release over a frame that another process hosts can come back to a document here that is nested in that
+        //     frame, and ends the press there itself.
+        if (auto navigable = m_mouse_event_tracking_navigable; navigable && remote_target && remote_target->has_value()) {
+            auto frame = navigable_with_id((*remote_target)->navigable_id);
+            if (frame && frame->is_ancestor_of(*navigable)) {
+                if (buttons == 0 || button == UIEvents::MouseButton::Primary)
+                    navigable->event_handler().stop_auto_scroll({});
+                if (buttons == 0) {
+                    if (auto awaiting = m_navigable_awaiting_release; awaiting && awaiting.ptr() != navigable.ptr())
+                        awaiting->event_handler().reset_mouse_input_tracking({});
+                    m_navigable_awaiting_release = navigable;
+                    m_mouse_event_tracking_navigable = nullptr;
+                }
+                return;
+            }
+        }
         // NB: A release while another button stays pressed leaves the press going, whose last release ends it. A primary
         //     release still ends what only the primary button does, also where the mouseup could not reach.
         if (buttons != 0) {
@@ -565,10 +585,7 @@ EventResult Page::handle_mouseup(HTML::LocalNavigable& root, DevicePixelPoint po
                 navigable->event_handler().end_primary_press({});
             return;
         }
-        if (auto navigable = m_mouse_event_tracking_navigable) {
-            m_mouse_event_tracking_navigable = nullptr;
-            navigable->event_handler().reset_mouse_input_tracking({});
-        }
+        end_tracked_press();
     };
     GC::Ptr<HTML::LocalNavigable> middle_button_scrolling_navigable = m_middle_button_scrolling_navigable.ptr();
     auto pointer = mouse_pointer(root, position, screen_position);
@@ -576,6 +593,24 @@ EventResult Page::handle_mouseup(HTML::LocalNavigable& root, DevicePixelPoint po
     if (middle_button_scrolling_navigable && !middle_button_scrolling_navigable->has_been_destroyed())
         middle_button_scrolling_navigable->event_handler().end_middle_button_scroll_after_release_elsewhere({}, button);
     return result;
+}
+
+void Page::end_tracked_press()
+{
+    if (auto navigable = m_mouse_event_tracking_navigable) {
+        m_mouse_event_tracking_navigable = nullptr;
+        navigable->event_handler().reset_mouse_input_tracking({});
+    }
+}
+
+bool Page::end_press_awaiting_release(HTML::LocalNavigable& root)
+{
+    auto navigable = m_navigable_awaiting_release;
+    if (!navigable || navigable->local_root().ptr() != &root)
+        return false;
+    m_navigable_awaiting_release = nullptr;
+    navigable->event_handler().reset_mouse_input_tracking({});
+    return true;
 }
 
 // NB: The input of these, which only tests send, goes to the top-level traversable. A page that hosts only frames of
@@ -591,9 +626,8 @@ EventResult Page::handle_mousedown(HTML::LocalNavigable& root, DevicePixelPoint 
 {
     // NB: A primary press while another button is held continues that press, which keeps its tracking.
     if (button == UIEvents::MouseButton::Primary && (buttons & ~button) == 0) {
-        if (auto navigable = m_mouse_event_tracking_navigable)
-            navigable->event_handler().reset_mouse_input_tracking({});
-        m_mouse_event_tracking_navigable = nullptr;
+        end_press_awaiting_release(root);
+        end_tracked_press();
     }
 
     if (auto scrolling = m_middle_button_scrolling_navigable; scrolling && !scrolling->has_been_destroyed()) {
@@ -652,6 +686,11 @@ EventResult Page::handle_mousemove(HTML::LocalNavigable& root, DevicePixelPoint 
     // A middle button scroll follows the pointer wherever it moves, whichever document the move goes to.
     if (auto navigable = m_middle_button_scrolling_navigable; navigable && !navigable->has_been_destroyed())
         navigable->event_handler().update_middle_button_scroll({}, device_to_css_point(screen_position));
+    // NB: A move takes the way of the release before it, so the release of this press went to another document.
+    if (buttons == 0)
+        end_press_awaiting_release(root);
+    else if (auto navigable = m_mouse_event_tracking_navigable; navigable && !(buttons & UIEvents::MouseButton::Primary) && navigable->local_root().ptr() == &root)
+        navigable->event_handler().end_primary_press({});
     auto pointer = mouse_pointer(root, position, screen_position);
     return pointer.event_handler.handle_mouse_input({ .visual_viewport_position = pointer.position, .screen_position = pointer.screen_position, .buttons = buttons, .modifiers = modifiers, .type = MouseInput::Type::Move }, remote_target);
 }
@@ -680,6 +719,10 @@ EventResult Page::handle_mousecancel(HTML::LocalNavigable& root)
     // The press that is cancelled is tracked by the navigable it began in, which may be nested in the root.
     GC::Ptr<HTML::LocalNavigable> navigable = m_mouse_event_tracking_navigable.ptr();
     m_mouse_event_tracking_navigable = nullptr;
+    if (!navigable) {
+        navigable = m_navigable_awaiting_release.ptr();
+        m_navigable_awaiting_release = nullptr;
+    }
     if (!navigable)
         navigable = root;
     auto result = navigable->event_handler().handle_mouse_input({ .type = MouseInput::Type::Cancel });
