@@ -18,6 +18,7 @@
 #include <AK/Vector.h>
 #include <LibGfx/Cursor.h>
 #include <LibGfx/Rect.h>
+#include <LibHTTP/Cookie/Cookie.h>
 #include <LibWebCommon/HTML/CrossProcessId.h>
 #include <LibWebCommon/PixelUnits.h>
 #include <LibWebCommon/UIEvents/KeyCode.h>
@@ -164,6 +165,11 @@ WEBVIEW_API ErrorOr<Viewport> viewport_from(JsonObject const&, Viewport fallback
 WEBVIEW_API ErrorOr<PreferenceOverrides> media_features_from(JsonObject const&, PreferenceOverrides fallback);
 // Sets the features in the object as a message has them, with null for one that is not set.
 WEBVIEW_API void add_media_features(JsonObject&, PreferenceOverrides const&);
+
+// A cookie as the messages have it.
+WEBVIEW_API JsonObject cookie_description(HTTP::Cookie::Cookie const&);
+// The cookies of a set_cookies. One without a domain gets that of the page, if it has one.
+WEBVIEW_API ErrorOr<Vector<HTTP::Cookie::Cookie>> cookies_from(JsonObject const&, Optional<String> const& domain_of_page);
 
 struct FrameHeader {
     u32 seq { 0 };

@@ -466,6 +466,106 @@ void add_media_features(JsonObject& object, PreferenceOverrides const& overrides
     object.set("reduced_motion"sv, media_feature_value(reduced_motion_values, overrides.motion));
 }
 
+JsonObject cookie_description(HTTP::Cookie::Cookie const& cookie)
+{
+    JsonObject object;
+    object.set("name"sv, cookie.name);
+    object.set("value"sv, cookie.value);
+    object.set("domain"sv, cookie.domain);
+    object.set("host_only"sv, cookie.host_only);
+    object.set("path"sv, cookie.path);
+    object.set("secure"sv, cookie.secure);
+    object.set("http_only"sv, cookie.http_only);
+    if (cookie.same_site != HTTP::Cookie::SameSite::Default)
+        object.set("same_site"sv, HTTP::Cookie::same_site_to_string(cookie.same_site).to_ascii_lowercase_string());
+    if (cookie.persistent)
+        object.set("expires"sv, cookie.expiry_time.milliseconds_since_epoch());
+    if (!cookie.partition_key.is_empty())
+        object.set("partition"sv, cookie.partition_key.to_utf8());
+    return object;
+}
+
+static ErrorOr<HTTP::Cookie::Cookie> cookie_from(JsonObject const& object, Optional<String> const& domain_of_page)
+{
+    HTTP::Cookie::Cookie cookie;
+
+    auto name = object.get_string("name"sv);
+    auto value = object.get_string("value"sv);
+    if (!name.has_value() || !value.has_value())
+        return Error::from_string_literal("a cookie needs a name and a value, which are strings");
+    cookie.name = *name;
+    cookie.value = *value;
+
+    if (auto domain = object.get("domain"sv); domain.has_value()) {
+        if (!domain->is_string())
+            return Error::from_string_literal("the domain of a cookie is a string");
+        cookie.domain = domain->as_string();
+        // NB: As in a Set-Cookie header, a dot before the domain does not count.
+        if (cookie.domain.starts_with('.'))
+            cookie.domain = MUST(cookie.domain.substring_from_byte_offset(1));
+    } else if (domain_of_page.has_value()) {
+        cookie.domain = *domain_of_page;
+        cookie.host_only = true;
+    } else {
+        return Error::from_string_literal("a cookie needs a domain, as the page has no host");
+    }
+
+    cookie.path = "/"_string;
+    if (auto path = object.get("path"sv); path.has_value()) {
+        if (!path->is_string())
+            return Error::from_string_literal("the path of a cookie is a string");
+        cookie.path = path->as_string();
+    }
+
+    auto read_flag = [&](StringView key, bool& flag) {
+        auto given = object.get(key);
+        if (!given.has_value())
+            return true;
+        if (!given->is_bool())
+            return false;
+        flag = given->as_bool();
+        return true;
+    };
+    if (!read_flag("host_only"sv, cookie.host_only) || !read_flag("secure"sv, cookie.secure) || !read_flag("http_only"sv, cookie.http_only))
+        return Error::from_string_literal("host_only, secure and http_only of a cookie are true or false");
+
+    if (auto same_site = object.get("same_site"sv); same_site.has_value()) {
+        if (!same_site->is_string() || !same_site->as_string().is_one_of("strict"sv, "lax"sv, "none"sv))
+            return Error::from_string_literal("same_site of a cookie is strict, lax or none");
+        cookie.same_site = HTTP::Cookie::same_site_from_string(same_site->as_string());
+    }
+
+    if (auto expires = object.get("expires"sv); expires.has_value()) {
+        if (!expires->is_number())
+            return Error::from_string_literal("expires of a cookie is a number of milliseconds");
+        // The times that a Date of a script can have.
+        static constexpr double maximum_time = 8.64e15;
+        cookie.persistent = true;
+        cookie.expiry_time = UnixDateTime::from_milliseconds_since_epoch(static_cast<i64>(clamp(expires->get_double_with_precision_loss().value(), -maximum_time, maximum_time)));
+    }
+
+    if (auto partition = object.get("partition"sv); partition.has_value()) {
+        if (!partition->is_string())
+            return Error::from_string_literal("the partition of a cookie is a string");
+        cookie.partition_key = Utf16String::from_utf8(partition->as_string());
+    }
+    return cookie;
+}
+
+ErrorOr<Vector<HTTP::Cookie::Cookie>> cookies_from(JsonObject const& object, Optional<String> const& domain_of_page)
+{
+    auto given = object.get_array("cookies"sv);
+    if (!given.has_value())
+        return Error::from_string_literal("set_cookies needs cookies, which are an array");
+    Vector<HTTP::Cookie::Cookie> cookies;
+    for (auto const& each : given->values()) {
+        if (!each.is_object())
+            return Error::from_string_literal("a cookie is an object");
+        cookies.append(TRY(cookie_from(each.as_object(), domain_of_page)));
+    }
+    return cookies;
+}
+
 ErrorOr<ByteBuffer> encode_control_record(JsonObject const& message)
 {
     auto json = message.serialized();

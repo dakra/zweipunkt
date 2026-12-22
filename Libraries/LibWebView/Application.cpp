@@ -516,6 +516,7 @@ void BrowserArguments::add_options(Core::ArgsParser& args_parser)
     args_parser.add_option(zweipunkt_background, "Serve the client in the background, and exit once its socket accepts connections (only supported for headless server mode)", "server-background");
     args_parser.add_option(zweipunkt_log_path, "Write log output to the given file (only supported for headless server mode)", "server-log", 0, "path");
     args_parser.add_option(zweipunkt_maximum_views, "Serve at most this many views at a time, from 1 to 64 (default: 16) (only supported for headless server mode)", "server-max-views", 0, "count");
+    args_parser.add_option(zweipunkt_control_cookies, "Let control connections read and set the cookies of the profile (only supported for headless server mode)", "server-control-cookies");
     args_parser.add_option(certificates, "Path to a certificate file", "certificate", 'C', "certificate");
     args_parser.add_option(Core::ArgsParser::Option {
         .argument_mode = Core::ArgsParser::OptionArgumentMode::Required,
@@ -784,6 +785,7 @@ ErrorOr<void> BrowserArguments::build_options(BrowserOptions& browser_options, R
 #endif
         browser_options.zweipunkt_maximum_views = *zweipunkt_maximum_views;
     }
+    browser_options.zweipunkt_control_cookies = zweipunkt_control_cookies;
 
 #if !defined(AK_OS_WINDOWS)
     if (headless_mode == HeadlessMode::Terminal)

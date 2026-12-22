@@ -78,9 +78,7 @@ ErrorOr<NonnullOwnPtr<ZweipunktServer>> ZweipunktServer::create(Core::AnonymousB
 {
     auto kind = options.zweipunkt_socket_path.has_value() || options.zweipunkt_socket_activation ? ZweipunktTransport::Kind::Socket : ZweipunktTransport::Kind::Stdio;
     auto transport = TRY(ZweipunktTransport::create(kind));
-    auto maximum_views = options.zweipunkt_maximum_views.value_or(default_maximum_views);
-    VERIFY(maximum_views >= 1 && maximum_views <= maximum_maximum_views);
-    auto server = adopt_own(*new ZweipunktServer(move(theme), move(transport), maximum_views, create_history_store(options)));
+    auto server = adopt_own(*new ZweipunktServer(move(theme), move(transport), options, create_history_store(options)));
 
     // NB: Without a URL on the command line, the options hold the new tab page.
     if (!options.raw_urls.is_empty() && !options.urls.is_empty()) {
@@ -110,13 +108,15 @@ static bool signal_is_ignored(int signal_number)
     return ::sigaction(signal_number, nullptr, &action) == 0 && action.sa_handler == SIG_IGN;
 }
 
-ZweipunktServer::ZweipunktServer(Core::AnonymousBuffer theme, NonnullOwnPtr<ZweipunktTransport> transport, size_t maximum_views, NonnullOwnPtr<HistoryStore> history_store)
+ZweipunktServer::ZweipunktServer(Core::AnonymousBuffer theme, NonnullOwnPtr<ZweipunktTransport> transport, BrowserOptions const& options, NonnullOwnPtr<HistoryStore> history_store)
     : m_theme(move(theme))
     , m_transport(move(transport))
     , m_history_store(move(history_store))
-    , m_maximum_views(maximum_views)
+    , m_maximum_views(options.zweipunkt_maximum_views.value_or(default_maximum_views))
+    , m_has_control_cookies(options.zweipunkt_control_cookies)
     , m_frame_turns(frame_bytes_budget)
 {
+    VERIFY(m_maximum_views >= 1 && m_maximum_views <= maximum_maximum_views);
     s_the_server = this;
 
     m_frame_turns.on_turn = [this](u32 view_id) {
@@ -840,10 +840,15 @@ void ZweipunktServer::handle_control_connection_message(u64 connection, JsonObje
 
     if (!type.is_one_of("click"sv, "color_picker_closed"sv, "date_picker_closed"sv, "dialog_closed"sv, "drag"sv,
             "eval"sv, "external_url_closed"sv, "file_picker_closed"sv, "fill"sv, "history"sv, "hover"sv, "load"sv,
-            "load_html"sv, "permission_closed"sv, "press"sv, "reload"sv, "request_console"sv, "request_network"sv,
-            "request_selection"sv, "request_snapshot"sv, "request_source"sv, "screenshot"sv, "select_closed"sv,
-            "set_media_features"sv, "set_viewport"sv, "stop"sv, "wait_for"sv, "wait_for_load"sv, "wheel"sv)) {
+            "load_html"sv, "permission_closed"sv, "press"sv, "reload"sv, "request_console"sv, "request_cookies"sv,
+            "request_network"sv, "request_selection"sv, "request_snapshot"sv, "request_source"sv, "screenshot"sv,
+            "select_closed"sv, "set_cookies"sv, "set_media_features"sv, "set_viewport"sv, "stop"sv, "wait_for"sv,
+            "wait_for_load"sv, "wheel"sv)) {
         send_error({}, ByteString::formatted("not a message for a control connection: {}", type), move(request));
+        return;
+    }
+    if (type.is_one_of("request_cookies"sv, "set_cookies"sv) && !m_has_control_cookies) {
+        send_error({}, "the server was started without --server-control-cookies"sv, move(request));
         return;
     }
     auto view_id = message.get_u32("view"sv);
@@ -977,6 +982,8 @@ JsonObject ZweipunktServer::welcome() const
     features.must_append("control_pointer"sv);
     features.must_append("network_documents"sv);
     features.must_append("control_media_features"sv);
+    if (m_has_control_cookies)
+        features.must_append("control_cookies"sv);
     welcome.set("features"sv, move(features));
     welcome.set("max_views"sv, static_cast<u64>(m_maximum_views));
     return welcome;
