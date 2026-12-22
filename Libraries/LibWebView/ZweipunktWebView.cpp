@@ -24,12 +24,16 @@
 #include <LibGfx/Bitmap.h>
 #include <LibGfx/ImageFormats/PNGWriter.h>
 #include <LibGfx/SharedImageBuffer.h>
+#include <LibHTTP/Cookie/ParsedCookie.h>
+#include <LibURL/Parser.h>
 #include <LibWebCommon/Clipboard/SystemClipboard.h>
 #include <LibWebCommon/Page/InputEvent.h>
 #include <LibWebCommon/WebView/ConsoleOutput.h>
 #include <LibWebView/Application.h>
+#include <LibWebView/BrowsingSession.h>
 #include <LibWebView/CanonicalNavigable.h>
 #include <LibWebView/CanonicalTraversable.h>
+#include <LibWebView/CookieJar.h>
 #include <LibWebView/PageBackingStores.h>
 #include <LibWebView/URL.h>
 #include <LibWebView/Utilities.h>
@@ -1329,6 +1333,67 @@ void ZweipunktWebView::set_media_features(JsonObject const& object)
     send(done);
 }
 
+void ZweipunktWebView::request_cookies(JsonObject const& object)
+{
+    JsonArray cookies;
+    for (auto const& cookie : session().cookie_jar->get_all_cookies())
+        cookies.must_append(ZweipunktProtocol::cookie_description(cookie));
+    auto answer = message("cookies"sv);
+    answer.set("request"sv, echoed(object, "request"sv));
+    answer.set("cookies"sv, move(cookies));
+    if (!m_server.send(answer))
+        send_error("the cookies are too long for a message"sv, echoed(object, "request"sv));
+}
+
+// Sets the cookie as a Set-Cookie header from a secure page of its domain would. Returns whether the jar took it.
+static bool set_cookie(CookieJar& jar, HTTP::Cookie::Cookie const& cookie)
+{
+    // NB: In a header these end the name or the value, so a site would read other cookies than were set.
+    if (cookie.name.contains('=') || cookie.name.contains(';') || cookie.value.contains(';'))
+        return false;
+    auto parsed_cookie = HTTP::Cookie::parse_cookie(cookie);
+    if (parsed_cookie.is_error())
+        return false;
+    auto domain = parsed_cookie.value().domain.value_or(cookie.domain);
+    // NB: Only a host is one, so that nothing after it becomes the path of the URL.
+    if (!URL::Parser::parse_host(domain).has_value())
+        return false;
+    auto url = URL::Parser::basic_parse(MUST(String::formatted("https://{}/", domain)));
+    if (!url.has_value())
+        return false;
+    Optional<HTTP::Cookie::PartitionContext> partition;
+    if (!cookie.partition_key.is_empty())
+        partition = HTTP::Cookie::PartitionContext { .top_level_site = cookie.partition_key, .has_cross_site_ancestor = true };
+    return jar.set_cookie_and_return_it(*url, parsed_cookie.value(), HTTP::Cookie::Source::Http, partition, HTTP::Cookie::SameSiteContext::same_site()).has_value();
+}
+
+void ZweipunktWebView::set_cookies(JsonObject const& object)
+{
+    auto request = echoed(object, "request"sv);
+    auto domain_of_page = HTTP::Cookie::canonicalize_domain(url());
+    if (domain_of_page.has_value() && domain_of_page->is_empty())
+        domain_of_page = {};
+    auto cookies = ZweipunktProtocol::cookies_from(object, domain_of_page);
+    if (cookies.is_error()) {
+        send_error(cookies.error().string_literal(), move(request));
+        return;
+    }
+    JsonArray refused;
+    for (auto const& cookie : cookies.value()) {
+        if (set_cookie(*session().cookie_jar, cookie))
+            continue;
+        JsonObject name;
+        name.set("name"sv, cookie.name);
+        name.set("domain"sv, cookie.domain);
+        refused.must_append(move(name));
+    }
+    auto done = message("done"sv);
+    done.set("request"sv, move(request));
+    if (!refused.is_empty())
+        done.set("refused"sv, move(refused));
+    send(done);
+}
+
 void ZweipunktWebView::handle_message(StringView type, JsonObject const& object)
 {
     if (type == "frame_ack"sv) {
@@ -1344,6 +1409,10 @@ void ZweipunktWebView::handle_message(StringView type, JsonObject const& object)
         set_viewport(object);
     } else if (type == "set_media_features"sv && ZweipunktServer::control_connection_of(echoed(object, "request"sv)).has_value()) {
         set_media_features(object);
+    } else if (type == "request_cookies"sv && ZweipunktServer::control_connection_of(echoed(object, "request"sv)).has_value()) {
+        request_cookies(object);
+    } else if (type == "set_cookies"sv && ZweipunktServer::control_connection_of(echoed(object, "request"sv)).has_value()) {
+        set_cookies(object);
     } else if (type == "set_visibility"sv) {
         m_visible_to_client = object.get_bool("visible"sv).value_or(true);
         update_visibility();

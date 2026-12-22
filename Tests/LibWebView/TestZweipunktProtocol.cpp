@@ -586,6 +586,36 @@ TEST_CASE(media_features_are_set_left_and_unset)
     EXPECT(parse("{\"color_scheme\":\"dark\",\"reduced_motion\":\"\"}"sv).is_error());
 }
 
+TEST_CASE(cookies_are_read_as_they_are_written)
+{
+    auto parse = [](StringView json, Optional<String> domain_of_page = "page.example"_string) {
+        return cookies_from(MUST(JsonValue::from_string(json)).as_object(), domain_of_page);
+    };
+    auto written = [&](StringView json) { return cookie_description(MUST(parse(json)).first()).serialized(); };
+
+    EXPECT_EQ(written("{\"cookies\":[{\"name\":\"a\",\"value\":\"\"}]}"sv),
+        "{\"name\":\"a\",\"value\":\"\",\"domain\":\"page.example\",\"host_only\":true,\"path\":\"/\",\"secure\":false,\"http_only\":false}"sv);
+    EXPECT_EQ(written("{\"cookies\":[{\"name\":\"a\",\"value\":\"1\",\"domain\":\"site.example\"}]}"sv),
+        "{\"name\":\"a\",\"value\":\"1\",\"domain\":\"site.example\",\"host_only\":false,\"path\":\"/\",\"secure\":false,\"http_only\":false}"sv);
+    auto all = "{\"name\":\"a\",\"value\":\"1\",\"domain\":\"site.example\",\"host_only\":true,\"path\":\"/b\",\"secure\":true,\"http_only\":true,\"same_site\":\"lax\",\"expires\":1798761600123,\"partition\":\"https://top.example\"}"sv;
+    EXPECT_EQ(written(ByteString::formatted("{{\"cookies\":[{}]}}", all)), all);
+
+    EXPECT_EQ(MUST(parse("{\"cookies\":[]}"sv)).size(), 0u);
+    EXPECT_EQ(MUST(parse("{\"cookies\":[{\"name\":\"a\",\"value\":\"\",\"domain\":\".site.example\"}]}"sv)).first().domain, "site.example"sv);
+    EXPECT(MUST(parse("{\"cookies\":[{\"name\":\"a\",\"value\":\"\",\"expires\":0.5}]}"sv)).first().expiry_time == UnixDateTime::epoch());
+    EXPECT(MUST(parse("{\"cookies\":[{\"name\":\"a\",\"value\":\"\",\"expires\":1e300}]}"sv)).first().expiry_time > UnixDateTime::now());
+    EXPECT(!parse("{\"cookies\":[{\"name\":\"a\",\"value\":\"\",\"domain\":\"site.example\"}]}"sv, {}).is_error());
+
+    EXPECT(parse("{}"sv).is_error());
+    EXPECT(parse("{\"cookies\":{}}"sv).is_error());
+    EXPECT(parse("{\"cookies\":[\"a=1\"]}"sv).is_error());
+    EXPECT(parse("{\"cookies\":[{\"name\":\"a\"}]}"sv).is_error());
+    EXPECT(parse("{\"cookies\":[{\"name\":\"a\",\"value\":1}]}"sv).is_error());
+    EXPECT(parse("{\"cookies\":[{\"name\":\"a\",\"value\":\"\"}]}"sv, {}).is_error());
+    for (auto wrong : { "\"domain\":null"sv, "\"path\":1"sv, "\"host_only\":0"sv, "\"secure\":\"true\""sv, "\"http_only\":null"sv, "\"same_site\":\"Lax\""sv, "\"expires\":\"0\""sv, "\"partition\":true"sv })
+        EXPECT(parse(ByteString::formatted("{{\"cookies\":[{{\"name\":\"a\",\"value\":\"\",{}}}]}}", wrong)).is_error());
+}
+
 TEST_CASE(viewports_share_an_area)
 {
     auto parse = [](StringView json, i64 area_left) {

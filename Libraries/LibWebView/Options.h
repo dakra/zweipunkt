@@ -122,6 +122,7 @@ struct BrowserOptions {
     bool zweipunkt_socket_activation { false };
     Optional<ByteString> zweipunkt_log_path {};
     Optional<size_t> zweipunkt_maximum_views {};
+    bool zweipunkt_control_cookies { false };
     NewWindow new_window { NewWindow::No };
     AllowPopups allow_popups { AllowPopups::No };
     DisableScripting disable_scripting { DisableScripting::No };
