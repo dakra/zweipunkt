@@ -91,6 +91,7 @@
 #include <LibWebView/PageCoverHold.h>
 #include <LibWebView/PasskeyPrompts.h>
 #include <LibWebView/PermissionManager.h>
+#include <LibWebView/PreferenceOverrides.h>
 #include <LibWebView/SessionHistory.h>
 #include <LibWebView/Settings.h>
 #include <LibWebView/SpellChecker.h>
@@ -482,6 +483,8 @@ public:
     void update_interface_color_scheme();
     void set_preferred_contrast(Web::CSS::PreferredContrast);
     void set_preferred_motion(Web::CSS::PreferredMotion);
+    PreferenceOverrides const& preference_overrides() const { return m_preference_overrides; }
+    void set_preference_overrides(PreferenceOverrides);
     // A page created to host documents of the tab in another process takes the preferences the view's page has.
     void send_preferences_to_page(WebContentPage&);
     void send_system_theme_to_page(WebContentPage&);
@@ -1365,6 +1368,7 @@ protected:
     Optional<Gfx::IntSize> m_window_size;
     Web::CSS::PreferredContrast m_preferred_contrast { Web::CSS::PreferredContrast::Auto };
     Web::CSS::PreferredMotion m_preferred_motion { Web::CSS::PreferredMotion::Auto };
+    PreferenceOverrides m_preference_overrides;
 
     HistoryVisitTransition m_history_visit_transition_for_current_load { HistoryVisitTransition::Link };
     HistoryVisitTransition m_history_visit_transition_for_next_load { HistoryVisitTransition::Link };

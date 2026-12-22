@@ -2380,7 +2380,7 @@ Web::CSS::PreferredColorScheme ViewImplementation::preferred_color_scheme_for_pa
 {
     if (page.client().hosted_web_ui().has_value())
         return Application::the().interface_color_scheme();
-    return m_preferred_color_scheme;
+    return m_preference_overrides.color_scheme.value_or(m_preferred_color_scheme);
 }
 
 void ViewImplementation::set_preferred_color_scheme(Web::CSS::PreferredColorScheme color_scheme)
@@ -2413,7 +2413,7 @@ void ViewImplementation::set_preferred_contrast(Web::CSS::PreferredContrast cont
 {
     m_preferred_contrast = contrast;
     traversable().for_each_hosting_page([&](WebContentPage& page) {
-        page.async_set_preferred_contrast(contrast_for_pages(contrast));
+        page.async_set_preferred_contrast(contrast_for_pages(m_preference_overrides.contrast.value_or(contrast)));
     });
 }
 
@@ -2429,7 +2429,18 @@ void ViewImplementation::set_preferred_motion(Web::CSS::PreferredMotion motion)
 {
     m_preferred_motion = motion;
     traversable().for_each_hosting_page([&](WebContentPage& page) {
-        page.async_set_preferred_motion(motion_for_pages(motion));
+        page.async_set_preferred_motion(motion_for_pages(m_preference_overrides.motion.value_or(motion)));
+    });
+}
+
+void ViewImplementation::set_preference_overrides(PreferenceOverrides overrides)
+{
+    m_preference_overrides = overrides;
+    // NB: The page reports the background that it has with them once it paints.
+    traversable().for_each_hosting_page([&](WebContentPage& page) {
+        page.async_set_preferred_color_scheme(preferred_color_scheme_for_page(page));
+        page.async_set_preferred_contrast(contrast_for_pages(overrides.contrast.value_or(m_preferred_contrast)));
+        page.async_set_preferred_motion(motion_for_pages(overrides.motion.value_or(m_preferred_motion)));
     });
 }
 
@@ -2480,8 +2491,8 @@ void ViewImplementation::send_preferences_to_page(WebContentPage& page)
 {
     send_system_theme_to_page(page);
     page.async_set_preferred_color_scheme(preferred_color_scheme_for_page(page));
-    page.async_set_preferred_contrast(contrast_for_pages(m_preferred_contrast));
-    page.async_set_preferred_motion(motion_for_pages(m_preferred_motion));
+    page.async_set_preferred_contrast(contrast_for_pages(m_preference_overrides.contrast.value_or(m_preferred_contrast)));
+    page.async_set_preferred_motion(motion_for_pages(m_preference_overrides.motion.value_or(m_preferred_motion)));
     page.async_set_preferred_languages(Application::settings().languages());
     page.async_set_zoom_level(m_zoom_level);
     send_browsing_behavior(page);

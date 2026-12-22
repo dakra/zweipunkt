@@ -23,6 +23,7 @@
 #include <LibWebCommon/UIEvents/KeyCode.h>
 #include <LibWebCommon/UIEvents/MouseButton.h>
 #include <LibWebView/Export.h>
+#include <LibWebView/PreferenceOverrides.h>
 
 // The wire format between the server and its client: length-prefixed records that hold either a JSON control message
 // or a frame of pixels.
@@ -158,6 +159,11 @@ struct Viewport {
 // brought within what the Compositor can allocate and within the area that is left; a device pixel ratio out of range
 // is refused, and so is any viewport when no area is left.
 WEBVIEW_API ErrorOr<Viewport> viewport_from(JsonObject const&, Viewport fallback, i64 area_left = maximum_viewport_area);
+
+// What a set_media_features asks for, with what it leaves out from the fallback. A null unsets a feature.
+WEBVIEW_API ErrorOr<PreferenceOverrides> media_features_from(JsonObject const&, PreferenceOverrides fallback);
+// Sets the features in the object as a message has them, with null for one that is not set.
+WEBVIEW_API void add_media_features(JsonObject&, PreferenceOverrides const&);
 
 struct FrameHeader {
     u32 seq { 0 };

@@ -396,6 +396,76 @@ ErrorOr<Viewport> viewport_from(JsonObject const& object, Viewport fallback, i64
     return Viewport { { width, height }, device_pixel_ratio };
 }
 
+template<typename T>
+struct MediaFeatureValue {
+    StringView name;
+    T value;
+};
+
+static constexpr Array color_scheme_values {
+    MediaFeatureValue { "light"sv, Web::CSS::PreferredColorScheme::Light },
+    MediaFeatureValue { "dark"sv, Web::CSS::PreferredColorScheme::Dark },
+};
+static constexpr Array contrast_values {
+    MediaFeatureValue { "more"sv, Web::CSS::PreferredContrast::More },
+    MediaFeatureValue { "less"sv, Web::CSS::PreferredContrast::Less },
+    MediaFeatureValue { "no-preference"sv, Web::CSS::PreferredContrast::NoPreference },
+};
+static constexpr Array reduced_motion_values {
+    MediaFeatureValue { "reduce"sv, Web::CSS::PreferredMotion::Reduce },
+    MediaFeatureValue { "no-preference"sv, Web::CSS::PreferredMotion::NoPreference },
+};
+
+// Returns whether the value is one of those that the feature takes, or null, and sets the feature to it.
+template<typename T, size_t Size>
+static bool read_media_feature(JsonValue const& value, Array<MediaFeatureValue<T>, Size> const& values, Optional<T>& feature)
+{
+    if (value.is_null()) {
+        feature = {};
+        return true;
+    }
+    for (auto const& each : values) {
+        if (value.is_string() && value.as_string() == each.name) {
+            feature = each.value;
+            return true;
+        }
+    }
+    return false;
+}
+
+ErrorOr<PreferenceOverrides> media_features_from(JsonObject const& object, PreferenceOverrides fallback)
+{
+    auto color_scheme = object.get("color_scheme"sv);
+    auto contrast = object.get("contrast"sv);
+    auto reduced_motion = object.get("reduced_motion"sv);
+    if (!color_scheme.has_value() && !contrast.has_value() && !reduced_motion.has_value())
+        return Error::from_string_literal("set_media_features needs a color_scheme, a contrast or a reduced_motion");
+    if (color_scheme.has_value() && !read_media_feature(*color_scheme, color_scheme_values, fallback.color_scheme))
+        return Error::from_string_literal("color_scheme is light, dark or null");
+    if (contrast.has_value() && !read_media_feature(*contrast, contrast_values, fallback.contrast))
+        return Error::from_string_literal("contrast is more, less, no-preference or null");
+    if (reduced_motion.has_value() && !read_media_feature(*reduced_motion, reduced_motion_values, fallback.motion))
+        return Error::from_string_literal("reduced_motion is reduce, no-preference or null");
+    return fallback;
+}
+
+template<typename T, size_t Size>
+static JsonValue media_feature_value(Array<MediaFeatureValue<T>, Size> const& values, Optional<T> const& feature)
+{
+    for (auto const& each : values) {
+        if (feature == each.value)
+            return JsonValue { each.name };
+    }
+    return {};
+}
+
+void add_media_features(JsonObject& object, PreferenceOverrides const& overrides)
+{
+    object.set("color_scheme"sv, media_feature_value(color_scheme_values, overrides.color_scheme));
+    object.set("contrast"sv, media_feature_value(contrast_values, overrides.contrast));
+    object.set("reduced_motion"sv, media_feature_value(reduced_motion_values, overrides.motion));
+}
+
 ErrorOr<ByteBuffer> encode_control_record(JsonObject const& message)
 {
     auto json = message.serialized();

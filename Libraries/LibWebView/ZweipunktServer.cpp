@@ -638,6 +638,7 @@ ZweipunktWebView* ZweipunktServer::open_view(Badge<ZweipunktWebView>, ZweipunktW
     auto& view = create_view(opener.viewport_size(), opener.device_pixel_ratio(), is_private, traversable);
     view.did_get_opened_by(opener.id());
     view.set_owner(opener.owner());
+    view.set_preference_overrides(opener.preference_overrides());
     opener.did_open_view(view.id());
     if (is_hidden)
         view.hide_from_client();
@@ -841,7 +842,7 @@ void ZweipunktServer::handle_control_connection_message(u64 connection, JsonObje
             "eval"sv, "external_url_closed"sv, "file_picker_closed"sv, "fill"sv, "history"sv, "hover"sv, "load"sv,
             "load_html"sv, "permission_closed"sv, "press"sv, "reload"sv, "request_console"sv, "request_network"sv,
             "request_selection"sv, "request_snapshot"sv, "request_source"sv, "screenshot"sv, "select_closed"sv,
-            "set_viewport"sv, "stop"sv, "wait_for"sv, "wait_for_load"sv, "wheel"sv)) {
+            "set_media_features"sv, "set_viewport"sv, "stop"sv, "wait_for"sv, "wait_for_load"sv, "wheel"sv)) {
         send_error({}, ByteString::formatted("not a message for a control connection: {}", type), move(request));
         return;
     }
@@ -975,6 +976,7 @@ JsonObject ZweipunktServer::welcome() const
     features.must_append("private_views"sv);
     features.must_append("control_pointer"sv);
     features.must_append("network_documents"sv);
+    features.must_append("control_media_features"sv);
     welcome.set("features"sv, move(features));
     welcome.set("max_views"sv, static_cast<u64>(m_maximum_views));
     return welcome;
