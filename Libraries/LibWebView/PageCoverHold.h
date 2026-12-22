@@ -27,6 +27,9 @@ public:
         return adopt_ref(*new PageCoverHold(move(on_release)));
     }
 
+    // The view goes away with its cover, and is not told of the end of that.
+    void disarm() { m_on_release = nullptr; }
+
     ~PageCoverHold()
     {
         if (m_on_release)
