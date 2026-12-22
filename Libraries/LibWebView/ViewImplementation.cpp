@@ -2510,9 +2510,10 @@ void ViewImplementation::send_preferences_to_page(WebContentPage& page)
 
 void ViewImplementation::notify_cookies_changed(HashTable<String> const& changed_domains, ReadonlySpan<HTTP::Cookie::Cookie> page_cookies, ReadonlySpan<HTTP::Cookie::Cookie> host_cookies)
 {
-    for (auto const& domain : changed_domains) {
-        if (auto document_index = m_document_cookie_version_indices.get(domain); document_index.has_value())
-            Core::increment_shared_version(m_document_cookie_version_buffer, *document_index);
+    // NB: A document also has the cookies of the parent domains of its host.
+    for (auto const& [host, document_index] : m_document_cookie_version_indices) {
+        if (any_of(changed_domains, [&](auto const& domain) { return HTTP::Cookie::domain_matches(host, domain); }))
+            Core::increment_shared_version(m_document_cookie_version_buffer, document_index);
     }
 
     if (!page_cookies.is_empty())

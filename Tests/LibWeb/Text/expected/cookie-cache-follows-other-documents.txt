@@ -1,0 +1,5 @@
+The child sets a cookie: "own=1"
+The parent sets one for its domain: "own=1; shared=1"
+The parent changes it: "own=1; shared=2"
+The parent removes it: "own=1"
+A response makes the child's own HttpOnly: ""

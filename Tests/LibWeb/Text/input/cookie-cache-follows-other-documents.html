@@ -1,0 +1,69 @@
+<!DOCTYPE html>
+<script src="include.js"></script>
+<script>
+    // document.cookie follows the cookies that others set for its host: another document for a parent domain of it, and a
+    // response that leaves the value of a cookie as it was, but keeps it from scripts.
+    asyncTest(async done => {
+        const server = httpTestServer();
+        const runId = crypto.randomUUID();
+        const parentHost = uniqueLocalhostHostname("cookie-cache-parent");
+
+        const echo = async (hostname, name, headers, body) => {
+            const url = new URL(
+                await server.createEcho("GET", `/cookie-cache/${runId}/${name}`, {
+                    status: 200,
+                    headers: { "Cache-Control": "no-store", ...headers },
+                    body,
+                })
+            );
+            url.hostname = hostname;
+            return url.href;
+        };
+        // NB: Only a document that loads in the process that shows its tab caches document.cookie, so each loads twice.
+        const page = `<!DOCTYPE html><script>
+            addEventListener("message", async event => {
+                if (event.data.cookie)
+                    document.cookie = event.data.cookie;
+                if (event.data.fetch)
+                    await fetch(event.data.fetch);
+                opener.postMessage(document.cookie, "*");
+            });
+            if (sessionStorage.loaded) {
+                opener.postMessage("loaded", "*");
+            } else {
+                sessionStorage.loaded = true;
+                location.reload();
+            }
+        <\/script>`;
+        const windows = [];
+        const nextMessage = () =>
+            new Promise(resolve => addEventListener("message", event => resolve(event.data), { once: true }));
+        const openWindow = async (hostname, name) => {
+            const url = await echo(hostname, name, { "Content-Type": "text/html" }, page);
+            const loaded = nextMessage();
+            const opened = window.open(url);
+            windows.push(opened);
+            await loaded;
+            return message => {
+                const answer = nextMessage();
+                opened.postMessage(message, "*");
+                return answer;
+            };
+        };
+
+        const parent = await openWindow(parentHost, "parent.html");
+        const child = await openWindow(`www.${parentHost}`, "child.html");
+        const hiding = await echo(`www.${parentHost}`, "hiding", { "Set-Cookie": `own=1; HttpOnly; path=/` }, "");
+
+        println(`The child sets a cookie: "${await child({ cookie: `own=1; path=/` })}"`);
+        await parent({ cookie: `shared=1; domain=${parentHost}; path=/` });
+        println(`The parent sets one for its domain: "${await child({})}"`);
+        await parent({ cookie: `shared=2; domain=${parentHost}; path=/` });
+        println(`The parent changes it: "${await child({})}"`);
+        await parent({ cookie: `shared=; domain=${parentHost}; max-age=0; path=/` });
+        println(`The parent removes it: "${await child({})}"`);
+        println(`A response makes the child's own HttpOnly: "${await child({ fetch: hiding })}"`);
+        windows.forEach(opened => opened.close());
+        done();
+    });
+</script>
