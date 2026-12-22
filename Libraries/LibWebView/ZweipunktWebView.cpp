@@ -225,6 +225,7 @@ static ErrorOr<ByteString> write_private_file(Optional<ByteString> const& path, 
 NonnullOwnPtr<ZweipunktWebView> ZweipunktWebView::create(Core::AnonymousBuffer theme, Web::DevicePixelSize viewport_size, double device_pixel_ratio, IsPrivate is_private, ZweipunktServer& server, u32 id, Optional<CanonicalTraversable&> traversable)
 {
     auto view = adopt_own(*new ZweipunktWebView(move(theme), viewport_size, device_pixel_ratio, is_private, server, id));
+    view->set_page_background_color_to_system_canvas(server.is_dark());
     // NB: update_visibility() says when the page renders.
     MUST(view->initialize_tab(Web::HTML::VisibilityState::Hidden, traversable));
     view->set_presents_from_cpu_memory(true);
@@ -925,6 +926,16 @@ JsonObject ZweipunktWebView::description() const
     return object;
 }
 
+Core::AnonymousBuffer ZweipunktWebView::system_theme()
+{
+    return m_server.theme();
+}
+
+void ZweipunktWebView::theme_did_change()
+{
+    update_system_theme(system_theme());
+}
+
 void ZweipunktWebView::did_change_state()
 {
     schedule_state();
@@ -1394,6 +1405,45 @@ void ZweipunktWebView::set_cookies(JsonObject const& object)
     send(done);
 }
 
+void ZweipunktWebView::toggle_force_dark(JsonObject const& object)
+{
+    auto request = echoed(object, "request"sv);
+    auto scope = object.get_string("scope"sv).value_or({});
+    auto& settings = Application::settings();
+    // NB: The settings take the path of an about: URL for its host, but that is no site.
+    auto host = url().scheme() == "about"sv ? String {} : current_host_for_settings();
+    if (scope == "all"sv) {
+        auto content_settings = settings.content_settings();
+        content_settings.enable_force_dark = !content_settings.enable_force_dark;
+        settings.set_content_settings(move(content_settings));
+    } else if (scope == "site"sv) {
+        if (host.is_empty()) {
+            send_error("the page has no site"sv, move(request));
+            return;
+        }
+        auto enabled = !force_dark_enabled();
+        // A private view's own settings are over those of the profile.
+        auto enabled_without_own_setting = is_private() == IsPrivate::Yes ? settings.force_dark_for_host(host) : settings.content_settings().enable_force_dark;
+        if (enabled != enabled_without_own_setting)
+            set_force_dark_enabled(enabled);
+        else if (is_private() == IsPrivate::Yes)
+            settings.reset_private_force_dark_for_host(host);
+        else
+            settings.reset_host_setting(HostSetting::ForceDark, host);
+    } else {
+        send_error("toggle_force_dark needs scope all or site"sv, move(request));
+        return;
+    }
+
+    auto answer = message("force_dark"sv);
+    answer.set("request"sv, move(request));
+    answer.set("all"sv, settings.content_settings().enable_force_dark);
+    if (auto enabled = settings.force_dark_per_host(is_private()).get(host); enabled.has_value())
+        answer.set("site"sv, *enabled);
+    answer.set("host"sv, wire_text(host));
+    send(answer);
+}
+
 void ZweipunktWebView::handle_message(StringView type, JsonObject const& object)
 {
     if (type == "frame_ack"sv) {
@@ -1450,6 +1500,8 @@ void ZweipunktWebView::handle_message(StringView type, JsonObject const& object)
             reset_zoom();
         else
             send_error("zoom needs op in, out or reset"sv);
+    } else if (type == "toggle_force_dark"sv) {
+        toggle_force_dark(object);
     } else if (type == "find"sv) {
         handle_find(object);
     } else if (type == "find_step"sv) {
