@@ -770,19 +770,20 @@ void CookieJar::TransientStorage::set_cookie(CookieStorageKey key, HTTP::Cookie:
     }
 
     auto cookie_changed = true;
-    auto cookie_value_changed = true;
+    // Whether document.cookie can differ.
+    auto cookie_string_changed = true;
     Optional<HTTP::Cookie::Cookie> replaced_cookie;
     if (cookie.expiry_time >= now) {
         if (auto old_cookie = m_cookies.get(key); old_cookie.has_value()) {
             replaced_cookie = *old_cookie;
-            cookie_value_changed = old_cookie->value != cookie.value;
+            cookie_string_changed = old_cookie->value != cookie.value
+                || old_cookie->same_site != cookie.same_site
+                || old_cookie->secure != cookie.secure
+                || old_cookie->http_only != cookie.http_only;
 
             // AD-HOC: Overwriting a cookie with an identical one is not a cookie change, as in other engines.
-            cookie_changed = cookie_value_changed
-                || old_cookie->same_site != cookie.same_site
+            cookie_changed = cookie_string_changed
                 || old_cookie->expiry_time != cookie.expiry_time
-                || old_cookie->secure != cookie.secure
-                || old_cookie->http_only != cookie.http_only
                 || old_cookie->persistent != cookie.persistent;
         }
     }
@@ -800,7 +801,7 @@ void CookieJar::TransientStorage::set_cookie(CookieStorageKey key, HTTP::Cookie:
                 m_on_cookie_change(*replaced_cookie, { .removed = true, .cause = replaced_cookie->expiry_time < now ? CookieChange::Cause::Expired : CookieChange::Cause::Overwrite });
             m_on_cookie_change(cookie_for_notification, { .removed = false, .cause = CookieChange::Cause::Explicit });
         }
-        send_cookie_changed_notifications({ { CookieEntry { {}, move(cookie_for_notification) } } }, cookie_value_changed);
+        send_cookie_changed_notifications({ { CookieEntry { {}, move(cookie_for_notification) } } }, cookie_string_changed);
     }
 }
 
@@ -879,8 +880,6 @@ void CookieJar::TransientStorage::send_cookie_changed_notifications(ReadonlySpan
             return IterationDecision::Continue;
 
         auto retrieval_host_canonical = HTTP::Cookie::canonicalize_domain(view.url());
-        if (!retrieval_host_canonical.has_value())
-            return IterationDecision::Continue;
 
         HashTable<String> changed_domains;
         Vector<HTTP::Cookie::Cookie> page_cookies;
@@ -895,6 +894,10 @@ void CookieJar::TransientStorage::send_cookie_changed_notifications(ReadonlySpan
         for (auto const& cookie : cookies) {
             if (inform_web_view_about_changed_domains)
                 changed_domains.set(cookie.value.domain);
+
+            // NB: A top-level document without a host, such as about:blank, has no cookies, but its frames can.
+            if (!retrieval_host_canonical.has_value())
+                continue;
 
             // NB: Changes go to the view's top-level document, a first-party context for its URL, which never sees the
             //     cookies set in third-party contexts. A document whose origin is opaque or not that of the URL gets
