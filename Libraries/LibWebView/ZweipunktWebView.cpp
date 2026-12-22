@@ -28,6 +28,7 @@
 #include <LibURL/Parser.h>
 #include <LibWebCommon/Clipboard/SystemClipboard.h>
 #include <LibWebCommon/Page/InputEvent.h>
+#include <LibWebCommon/SecureContexts/AbstractOperations.h>
 #include <LibWebCommon/WebView/ConsoleOutput.h>
 #include <LibWebView/Application.h>
 #include <LibWebView/BrowsingSession.h>
@@ -753,6 +754,31 @@ ZweipunktWebView::ZweipunktWebView(Core::AnonymousBuffer theme, Web::DevicePixel
         }
         m_external_url_callbacks.set(*id, move(on_complete));
     };
+
+    on_request_authentication = [this](AuthenticationRequestId request_id, URL::URL const& url, NavigatesTopLevelTraversable navigates_top_level_traversable) {
+        // Without a client that asks its user, the page gets the response that it has.
+        if (!m_client_knows_view || !asks_client(RequestKind::Authentication)) {
+            authentication_closed(request_id, {});
+            return;
+        }
+        // NB: The realm can be any text that the web server likes. The origin is what the user can go by.
+        JsonObject authentication;
+        authentication.set("origin"sv, wire_text(url.origin().serialize()));
+        authentication.set("secure"sv, Web::SecureContexts::is_url_potentially_trustworthy(url) == Web::SecureContexts::Trustworthiness::PotentiallyTrustworthy);
+        authentication.set("cross_site"sv, navigates_top_level_traversable == NavigatesTopLevelTraversable::No && !url.origin().is_same_site(this->url().origin()));
+        if (!open_request(RequestKind::Authentication, move(authentication)).has_value()) {
+            authentication_closed(request_id, {});
+            return;
+        }
+        m_authentication_request_id = request_id;
+    };
+
+    on_cancel_authentication_request = [this](AuthenticationRequestId request_id) {
+        if (m_authentication_request_id == request_id)
+            withdraw_requests(RequestKind::Authentication);
+    };
+
+    on_page_cover_change = [this](bool) { schedule_state(); };
 }
 
 ZweipunktWebView::~ZweipunktWebView()
@@ -813,7 +839,6 @@ void ZweipunktWebView::did_start_download()
 
 void ZweipunktWebView::close_for_page()
 {
-    withdraw_page_requests();
     end_hint_session(HintSessionEnd::Cancelled);
     will_close();
     auto closed = message("view_closed"sv);
@@ -894,7 +919,7 @@ void ZweipunktWebView::add_state_to(JsonObject& answer) const
     answer.set("dialog"sv, open_dialog_message());
     JsonArray pickers;
     for (auto const& request : m_open_requests) {
-        if (request.kind != RequestKind::Dialog)
+        if (!first_is_one_of(request.kind, RequestKind::Dialog, RequestKind::Authentication))
             pickers.must_append(request.message);
     }
     if (!pickers.is_empty())
@@ -970,6 +995,8 @@ void ZweipunktWebView::send_state()
     state.set("can_go_back"sv, can_navigate_back());
     state.set("can_go_forward"sv, can_navigate_forward());
     state.set("zoom"sv, zoom_level());
+    if (page_cover_hold())
+        state.set("covered"sv, true);
 
     auto serialized = state.serialized();
     if (serialized == m_last_sent_state)
@@ -1003,6 +1030,9 @@ void ZweipunktWebView::client_went_away()
     m_retired_shared_frame_buffer = nullptr;
     m_held_mouse_buttons = MouseButton::None;
     update_visibility();
+    // The next client is asked for the credentials, but not for the view of a program, which it does not show yet.
+    if (m_owner.has_value())
+        end_authentication_that_nobody_answers();
 }
 
 // A page handles the moves of the pointer and scrolls with its rendering.
@@ -1553,6 +1583,8 @@ void ZweipunktWebView::handle_message(StringView type, JsonObject const& object)
         handle_permission_closed(object);
     } else if (type == "external_url_closed"sv) {
         handle_external_url_closed(object);
+    } else if (type == "authentication_closed"sv) {
+        handle_authentication_closed(object);
     }
 }
 
@@ -4019,7 +4051,7 @@ void ZweipunktWebView::fail_element_requests(StringView text)
     update_visibility();
 }
 
-static constexpr Array request_type_names = { "dialog"sv, "select"sv, "file_picker"sv, "color_picker"sv, "date_picker"sv, "permission"sv, "external_url"sv };
+static constexpr Array request_type_names = { "dialog"sv, "select"sv, "file_picker"sv, "color_picker"sv, "date_picker"sv, "permission"sv, "external_url"sv, "authentication"sv };
 
 Optional<u64> ZweipunktWebView::open_request(RequestKind kind, JsonObject request)
 {
@@ -4094,6 +4126,8 @@ void ZweipunktWebView::close_pending_dialog(bool accepted, Optional<Utf16String>
 // there, so the client is asked only while it shows the view.
 bool ZweipunktWebView::asks_client(RequestKind kind) const
 {
+    if (kind == RequestKind::Authentication && !m_server.client_asks_for_credentials())
+        return false;
     return kind == RequestKind::Dialog || !m_owner.has_value() || is_visible_to_client();
 }
 
@@ -4103,6 +4137,9 @@ void ZweipunktWebView::ask_client_what_is_open()
 {
     if (!m_client_knows_view)
         return;
+    // The client may be another than the one that was asked, or have hidden the view since.
+    if (!asks_client(RequestKind::Authentication))
+        end_authentication_that_nobody_answers();
     for (auto& request : m_open_requests) {
         if (request.client_is_asked || !asks_client(request.kind))
             continue;
@@ -4178,6 +4215,8 @@ void ZweipunktWebView::withdraw_request(OpenRequest const& request)
     m_permission_callbacks.remove(request.id);
     m_permission_requests.remove(request.id);
     m_external_url_callbacks.remove(request.id);
+    if (request.kind == RequestKind::Authentication)
+        m_authentication_request_id.clear();
 
     auto cancelled = message("request_cancelled"sv);
     cancelled.set("id"sv, request.id);
@@ -4374,6 +4413,31 @@ void ZweipunktWebView::handle_external_url_closed(JsonObject const& object)
     confirm_answer("external_url_closed"sv, object);
 }
 
+void ZweipunktWebView::handle_authentication_closed(JsonObject const& object)
+{
+    if (!take_request(RequestKind::Authentication, object).has_value())
+        return;
+    auto username = object.get_string("username"sv);
+    auto password = object.get_string("password"sv);
+    Optional<AuthenticationStore::Credentials> credentials;
+    if (username.has_value() && password.has_value())
+        credentials = AuthenticationStore::Credentials { username->to_byte_string(), password->to_byte_string() };
+    authentication_closed(m_authentication_request_id.release_value(), move(credentials));
+}
+
+// The page gets the response that it has. It can close the view for that, which the caller may not expect.
+void ZweipunktWebView::end_authentication_that_nobody_answers()
+{
+    if (!m_authentication_request_id.has_value())
+        return;
+    auto request_id = m_authentication_request_id.release_value();
+    withdraw_requests(RequestKind::Authentication);
+    Core::deferred_invoke([weak_this = make_weak_ptr<ZweipunktWebView>(), request_id] {
+        if (weak_this)
+            weak_this->authentication_closed(request_id, {});
+    });
+}
+
 void ZweipunktWebView::did_request_context_menu(ContextMenuRequest request)
 {
     auto url_or_null = [](Optional<URL::URL> const& url) -> JsonValue {
@@ -4447,18 +4511,28 @@ ViewImplementation* ZweipunktWebView::create_view_for_new_tab_or_window(IsPrivat
     return view;
 }
 
+// The history is kept in a file, which is no place for a password.
+static URL::URL url_for_history(URL::URL url)
+{
+    if (url.includes_credentials()) {
+        url.set_username(""sv);
+        url.set_password(""sv);
+    }
+    return url;
+}
+
 void ZweipunktWebView::did_visit_page(URL::URL const& url, Optional<String> const& title, HistoryVisitTransition transition)
 {
     if (is_private() == IsPrivate::Yes)
         return;
-    m_server.history_store().record_visit(url, title, UnixDateTime::now(), transition);
+    m_server.history_store().record_visit(url_for_history(url), title, UnixDateTime::now(), transition);
 }
 
 void ZweipunktWebView::did_change_visited_page_title(URL::URL const& url, String const& title)
 {
     if (is_private() == IsPrivate::Yes)
         return;
-    m_server.history_store().update_title(url, title);
+    m_server.history_store().update_title(url_for_history(url), title);
 }
 
 void ZweipunktWebView::watch_blocked_popup(HeadlessWebView& popup)

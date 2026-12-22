@@ -45,6 +45,7 @@ public:
     bool has_ready_client() const { return m_transport->has_client() && m_client.hello_done; }
     bool client_accepts_zstd() const { return m_client.accepts_zstd; }
     bool client_uses_shared_memory() const { return m_client.uses_shared_memory; }
+    bool client_asks_for_credentials() const { return m_client.asks_for_credentials; }
 
     // A message that does not fit a record is dropped, which this reports.
     bool send(JsonObject const&);
@@ -103,6 +104,7 @@ private:
         bool accepts_zstd { false };
         bool uses_shared_memory { false };
         bool takes_popups { false };
+        bool asks_for_credentials { false };
     };
 
     // What a control connection said of itself in its first control_hello.

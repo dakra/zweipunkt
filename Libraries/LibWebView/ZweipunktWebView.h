@@ -75,9 +75,12 @@ public:
     // How many device pixels the viewport has.
     i64 viewport_area() const { return static_cast<i64>(m_viewport_size.width().value()) * m_viewport_size.height().value(); }
 
-    // The client asked for the view to close, or its page did: what the client waits for is answered first.
+    // The client asked for the view to close, or its page did: what the client waits for is answered first, and what
+    // it was asked is withdrawn.
     void will_close()
     {
+        withdraw_page_requests();
+        withdraw_requests(RequestKind::Authentication);
         fail_pending_requests("the view is closed"sv);
         fail_pending_screenshot("the view is closed"sv);
         fail_element_requests("the view is closed"sv);
@@ -118,6 +121,7 @@ private:
         DatePicker,
         Permission,
         ExternalURL,
+        Authentication,
     };
 
     // Something the page asks that has yet to be answered, and whether the client that is connected was sent it.
@@ -521,6 +525,8 @@ private:
     void handle_date_picker_closed(JsonObject const&);
     void handle_permission_closed(JsonObject const&);
     void handle_external_url_closed(JsonObject const&);
+    void handle_authentication_closed(JsonObject const&);
+    void end_authentication_that_nobody_answers();
 
     void watch_blocked_popup(HeadlessWebView&);
     void report_blocked_popup(u64 popup_view_id, Optional<URL::URL> const&);
@@ -710,6 +716,8 @@ private:
     HashMap<u64, PermissionPromptCallback> m_permission_callbacks;
     HashMap<u64, PermissionPromptRequest> m_permission_requests;
     HashMap<u64, Function<void(bool)>> m_external_url_callbacks;
+    // The request for credentials that the client was asked about. A view shows one at a time.
+    Optional<AuthenticationRequestId> m_authentication_request_id;
 
     HashMap<u64, NonnullRefPtr<Core::Timer>> m_popup_timers;
 
