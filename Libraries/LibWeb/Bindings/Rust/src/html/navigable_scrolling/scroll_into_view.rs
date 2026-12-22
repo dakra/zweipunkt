@@ -6,7 +6,7 @@
 
 //! Scrolling a target into view, whose scrolls the cells of the scrolls of navigables perform.
 
-use libcompositing_rust::css_pixels::CssPixelPoint;
+use libcompositing_rust::css_pixels::{CssPixelPoint, CssPixelRect, FfiCssPixelRect};
 use libjs_rust::api::{MarkedVec, Value, Vm};
 use libweb_rust::dom::cssom_view::{self, ScrollLayoutUpdate};
 use libweb_rust::dom::range::RangeCell;
@@ -73,7 +73,7 @@ pub(crate) fn scroll_a_target_into_view(
     scroll_mode: ScrollIntoViewMode,
 ) {
     let target_node = match target {
-        ScrollIntoViewTarget::Element(element) => element,
+        ScrollIntoViewTarget::Element(element) | ScrollIntoViewTarget::PartOfElement(element, _) => element,
         ScrollIntoViewTarget::Range(range) => libweb_rust::dom::range::start_container(on_main_thread(), range),
     };
     // AD-HOC: This algorithm is also invoked by internal navigation and parser tasks, which do
@@ -187,4 +187,29 @@ pub unsafe extern "C" fn web_dom_scroll_into_view(
         ),
         (None, None) => unreachable!("a target is scrolled into view"),
     }
+}
+
+/// Scrolls a part of `element`, which is in the viewport of its document, into view as scrollIntoView() does an element,
+/// at once and with `alignment` on both axes.
+///
+/// # Safety
+///
+/// The element must be live, and the call must be made on the main thread.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn web_dom_scroll_part_of_element_into_view(
+    element: &NodeCell,
+    part: &FfiCssPixelRect,
+    alignment: ScrollIntoViewAlignment,
+    scroll_mode: ScrollIntoViewMode,
+) {
+    cssom_view::update_layout_for_scroll(on_main_thread(), element, ScrollLayoutUpdate::ScrollIntoView);
+    scroll_a_target_into_view(
+        ScrollIntoViewTarget::PartOfElement(element, CssPixelRect::from(*part)),
+        ScrollBehavior::Instant,
+        alignment,
+        alignment,
+        None,
+        None,
+        scroll_mode,
+    );
 }

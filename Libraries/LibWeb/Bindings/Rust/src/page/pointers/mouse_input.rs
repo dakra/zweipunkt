@@ -78,6 +78,8 @@ pub(crate) struct MouseInput {
     page_enables_middle_button_scroll: bool,
     page_enables_primary_paste: bool,
     page_shows_caret_hit_test_overlay: bool,
+    /// Whether the press of a click of the browser's own goes on, see Page/GuardedClick.h.
+    page_has_guarded_press: bool,
 }
 
 unsafe extern "C" {
@@ -543,7 +545,8 @@ impl Pointers {
         outcome: &mut PointerInputOutcome,
     ) {
         if input.button == MIDDLE_BUTTON {
-            if !input.page_enables_middle_button_scroll {
+            // NB: Nothing would end the scroll that a click of the browser's own begins.
+            if !input.page_enables_middle_button_scroll || input.page_has_guarded_press {
                 return;
             }
             let hit = HitTarget::at(vm, document, input.position.into());
@@ -616,6 +619,11 @@ impl Pointers {
             if !dispatch(node, &event) {
                 return;
             }
+        }
+
+        // NB: The menu of a click of the browser's own would open for a user who clicked nothing.
+        if input.page_has_guarded_press {
+            return;
         }
 
         // AD-HOC: The context menu will consume our mouseup on macOS, as it does in other browsers. Doing this
@@ -1157,6 +1165,7 @@ impl MouseInput {
             page_enables_middle_button_scroll: false,
             page_enables_primary_paste: false,
             page_shows_caret_hit_test_overlay: false,
+            page_has_guarded_press: false,
         }
     }
 

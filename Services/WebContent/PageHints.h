@@ -66,6 +66,11 @@ struct PointInRoot {
     GC::Ref<Web::HTML::LocalNavigable> root;
 };
 Optional<PointInRoot> hit_point_in_local_root(Web::Page&, Web::DOM::Element&);
+// What a mouse event at the position, in the device pixels of the viewport of the local root that the element's document is
+// in, would hit, if the document shows there.
+GC::Ptr<Web::DOM::Node> node_hit_at(Web::Page&, Web::DOM::Element const&, Web::DevicePixelPoint position);
+// Where the viewport of a document is in the viewport of its local root.
+Optional<Web::CSSPixelPoint> offset_in_local_root(Web::DOM::Document&);
 // Points of a box to try with a hit test: the middle, then points just inside the corners and the edges, then 25 spread
 // over the box.
 Vector<Web::CSSPixelPoint, 34> points_to_try(Web::CSSPixelRect const& box);

@@ -1049,6 +1049,20 @@ Optional<PointInRoot> hit_point_in_local_root(Web::Page& page, Web::DOM::Element
     return PointInRoot { hit_point->point, placement->root };
 }
 
+GC::Ptr<Web::DOM::Node> node_hit_at(Web::Page& page, Web::DOM::Element const& element, Web::DevicePixelPoint position)
+{
+    auto placement = placement_of(const_cast<Web::DOM::Document&>(element.document()));
+    auto point = page.device_to_css_point(position);
+    if (!placement.has_value() || !placement->clip.contains(point))
+        return {};
+    return Web::node_hit_from_local_root(placement->root, point);
+}
+
+Optional<CSSPixelPoint> offset_in_local_root(Web::DOM::Document& document)
+{
+    return placement_of(document).map([](auto const& placement) { return placement.offset; });
+}
+
 GC::Ptr<Web::DOM::Node> node_hit_at_middle_of(Web::Page& page, Web::DOM::Element& element)
 {
     auto placement = placement_of(element.document());
@@ -1088,7 +1102,7 @@ String name_of_navigable(Web::HTML::CrossProcessId navigable)
 
 void guard_click(Web::Page& page, u64 request_id, Optional<UniqueNodeID> element, Optional<Web::HTML::CrossProcessId> frame, Optional<Web::HTML::CrossProcessId> root, Vector<u64> event_ids, Function<void(bool clicked)> on_finish)
 {
-    if (element.has_value() == frame.has_value() || event_ids.size() != 3)
+    if (element.has_value() == frame.has_value() || event_ids.is_empty() || event_ids.size() > 3)
         return;
     Web::guard_click({
         .page_id = page.client().id(),

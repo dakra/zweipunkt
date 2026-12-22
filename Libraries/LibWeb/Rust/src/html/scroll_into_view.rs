@@ -103,6 +103,8 @@ pub enum ScrollIntoViewMode {
 #[derive(Clone, Copy)]
 pub enum ScrollIntoViewTarget<'a> {
     Element(&'a NodeCell),
+    /// A part of an element, in the viewport of its document.
+    PartOfElement(&'a NodeCell, CssPixelRect),
     Range(&'a RangeCell),
 }
 
@@ -805,14 +807,20 @@ pub fn scroll_a_target_into_view(
     let main_thread = MainThread::of(cx);
     // SAFETY: The caller holds the nodes.
     let node = |cell: &NodeCell| unsafe { NodeRef::from_cell(cell, &main_thread) };
+    let part = match target {
+        ScrollIntoViewTarget::PartOfElement(_, part) => Some(part),
+        ScrollIntoViewTarget::Element(_) | ScrollIntoViewTarget::Range(_) => None,
+    };
     let target = match target {
-        ScrollIntoViewTarget::Element(element) => Target::Element(node(element)),
+        ScrollIntoViewTarget::Element(element) | ScrollIntoViewTarget::PartOfElement(element, _) => {
+            Target::Element(node(element))
+        }
         ScrollIntoViewTarget::Range(range) => Target::Range(range),
     };
     let container = container.map(node);
     let mut state = ScrollATargetIntoView {
         cx,
-        target_bounding_border_box: target.bounding_border_box(cx),
+        target_bounding_border_box: part.unwrap_or_else(|| target.bounding_border_box(cx)),
         main_thread,
         target,
         block,

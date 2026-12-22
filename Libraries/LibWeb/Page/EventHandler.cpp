@@ -41,6 +41,7 @@
 #include <LibWeb/Layout/LayoutRustFFI.h>
 #include <LibWeb/Layout/Node.h>
 #include <LibWeb/Page/EventHandler.h>
+#include <LibWeb/Page/GuardedClick.h>
 #include <LibWeb/Page/Page.h>
 #include <LibWeb/Painting/BoxViews.h>
 #include <LibWeb/Painting/ScrollSnap.h>
@@ -169,6 +170,7 @@ EventResult EventHandler::handle_mouse_input(MouseInput input, Optional<RemoteIn
     input.page_enables_middle_button_scroll = page.enable_autoscroll();
     input.page_enables_primary_paste = page.enable_primary_paste();
     input.page_shows_caret_hit_test_overlay = m_navigable->should_show_caret_hit_test_debug_overlay();
+    input.page_has_guarded_press = has_guarded_press(page.client().id());
     input.is_on_dragged_scrollbar = scrollbar_dragged_by_compositor.has_value();
     if (scrollbar_dragged_by_compositor.has_value()) {
         // Only the process that owns the context of the document can tell which scroller the compositor names.

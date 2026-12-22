@@ -155,6 +155,20 @@ private:
         Optional<Gfx::IntSize> visible_size {};
     };
 
+    // A click that a page prepared at a point of a local root that it hosts: where it is in the viewport, and what
+    // guards it, which is the page for its element and each page of a document around the root for the frame that the
+    // click goes on into.
+    struct ClickGuard {
+        NonnullRefPtr<WebContentPage> page;
+        Optional<Web::UniqueNodeID> element;
+        Optional<Web::HTML::CrossProcessId> frame;
+        Optional<Web::HTML::CrossProcessId> root;
+    };
+    struct PreparedClick {
+        Gfx::IntPoint position;
+        Vector<ClickGuard> guards;
+    };
+
     // A click, fill, wait_for or screenshot of an element. The page is asked again while something is in the way,
     // until the time is over, also when it goes to another document. A wait_for_load is one too, and so is the answer
     // of a control connection to a dialog or to what else the page asks, which waits as a click does once the page has
@@ -166,7 +180,8 @@ private:
         Optional<String> selector;
         Optional<u64> ref;
         String text;
-        // The key of a press, and what is held with it.
+        ZweipunktProtocol::Pointer pointer {};
+        // The key of a press, and what is held with it or with the pointer.
         ZweipunktProtocol::Key key {};
         Web::UIEvents::KeyModifier modifiers { Web::UIEvents::KeyModifier::Mod_None };
         // The keys that type the text of a fill with keys.
@@ -179,12 +194,34 @@ private:
         RefPtr<Core::Timer> timeout;
         RefPtr<Core::Timer> retry;
         // The question the page was asked and has yet to answer, the click it guards, or the last input event of a
-        // press, until the page has handled it and run the tasks that it queued.
+        // press, a drag or a wheel, until the page has handled it and run the tasks that it queued. A drag has its
+        // click until the button is released.
         u64 question { 0 };
         u64 click { 0 };
         u64 input { 0 };
-        // The page that the keys of a press went to.
+        // The page that the last input event went to.
         RefPtr<WebContentPage> input_page {};
+        // Where the page is clicked, and how often it was.
+        Optional<PreparedClick> prepared {};
+        int clicks_made { 0 };
+        // The way of a drag: where it ends, where the pointer is, whether the page has had the press, the moves that
+        // were sent since, and the last of them.
+        struct Drag {
+            Gfx::IntPoint end;
+            Gfx::IntPoint position {};
+            bool is_pressed { false };
+            int moves { 0 };
+            u64 last_move { 0 };
+        };
+        Optional<Drag> drag {};
+        // The release of a drag, by the click of its press, which the pages around the frame that it ends in guard.
+        struct Release {
+            u64 click { 0 };
+            Gfx::IntPoint position;
+        };
+        Optional<Release> release {};
+        // What the wheel scrolls may still move.
+        bool awaits_scrolling { false };
         RefPtr<WebContentPage> asked {};
         // The pages that are yet to be asked in this round of looking for the element, and what was in the way in
         // those that were: each page that hosts a document of the view is asked, that of the top-level document
@@ -255,8 +292,12 @@ private:
         bool waited_for_load { false };
         // What was in the way the last time the page answered.
         String obstacle {};
+        // It was in the way of the element that a drag ends on.
+        bool obstacle_is_at_end { false };
         // What lies over an element that is covered, when the page told it.
         Optional<String> covered_by {};
+        // The size of the element's screenshot, when the place that the message names is outside of that.
+        Gfx::IntSize picture {};
         // The views that the page has opened since the click or the fill was sent or the dialog answered, and why it got
         // no view for a window.
         Vector<u32> opened {};
@@ -414,23 +455,19 @@ private:
     // Sends the error, or else the answer, which is a done when none is given. A status goes into the answer.
     void finish_element_request(u64 id, Optional<String> error, Optional<u16> status = {}, Optional<JsonObject> answer = {});
     void fail_element_requests(StringView text);
-    // A click that a page prepared at a point of a local root that it hosts: where it is in the viewport, and what
-    // guards it, which is the page for its element and each page of a document around the root for the frame that the
-    // click goes on into.
-    struct ClickGuard {
-        NonnullRefPtr<WebContentPage> page;
-        Optional<Web::UniqueNodeID> element;
-        Optional<Web::HTML::CrossProcessId> frame;
-        Optional<Web::HTML::CrossProcessId> root;
-    };
-    struct PreparedClick {
-        Gfx::IntPoint position;
-        Vector<ClickGuard> guards;
-    };
     // NB: None for an answer that names a root that the page does not host, or a point out of the viewport.
     Optional<PreparedClick> prepared_click(WebContentPage&, JsonObject const& answer, Web::UniqueNodeID element) const;
-    // Clicks the primary button at the point in the viewport, once the guards of the click know its events.
-    void click_guarded(Gfx::IntPoint, Function<void(Vector<u64> event_ids)> const& guard);
+    // Sends the pages the events of a click, once the guards of the click know them.
+    void send_guarded(Vector<Web::MouseEvent>, Function<void(Vector<u64> event_ids)> const& guard);
+    // Sends the next click of a request, or the press of its drag.
+    void press_on_element(ElementRequest&);
+    // Takes the next step of a drag whose button is pressed, once the page has handled the one before it.
+    void continue_drag(u64 id);
+    void turn_wheel(u64 id, WebContentPage&, Gfx::IntPoint);
+    // Asks the pages that are yet to be asked, one after the other, whether what the wheel scrolls still moves.
+    void ask_about_scrolling(u64 id);
+    // Cancels the press of a drag that ends before the button is released.
+    void cancel_drag(ElementRequest&);
     void handle_screenshot(JsonObject const&);
     // The view renders while a screenshot is pending, also when it is hidden.
     void set_pending_screenshot(PendingScreenshot);
@@ -639,6 +676,7 @@ private:
         // The last input event of a press that the dialog holds up, and the page that it went to.
         u64 input { 0 };
         RefPtr<WebContentPage> input_page {};
+        bool awaits_scrolling { false };
     };
     Optional<HeldUpWait> m_held_up_wait;
     MonotonicTime m_dialog_opened_at { MonotonicTime::now() };

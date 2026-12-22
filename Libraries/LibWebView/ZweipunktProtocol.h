@@ -108,14 +108,35 @@ struct Key {
 
 WEBVIEW_API Optional<Key> key_from(StringView);
 
-// What a click, fill, press, hover, wait_for or request_snapshot message, or a screenshot of an element, asks for. The
-// element is the one that the selector finds or that the ref names; a wait_for_load, a history and a dialog_closed
-// have neither, and a request_snapshot and a press may have neither.
+// What the pointer of a click, a hover, a drag or a wheel does.
+struct Pointer {
+    // Where in the element it goes, as a pixel of the element's screenshot, or anywhere in it.
+    Optional<Gfx::IntPoint> place {};
+    Web::UIEvents::MouseButton button { Web::UIEvents::MouseButton::Primary };
+    int clicks { 1 };
+    // The element that a drag ends on, by a selector or a ref, and where in it.
+    struct End {
+        Optional<String> selector {};
+        Optional<u64> ref {};
+        Optional<Gfx::IntPoint> place {};
+    };
+    Optional<End> to {};
+    // How far a wheel turns.
+    double delta_x { 0 };
+    double delta_y { 0 };
+};
+
+constexpr double maximum_wheel_delta = 1'000'000;
+
+// What a click, fill, press, hover, drag, wheel, wait_for or request_snapshot message, or a screenshot of an element,
+// asks for. The element is the one that the selector finds or that the ref names; a wait_for_load, a history and a
+// dialog_closed have neither, and a request_snapshot and a press may have neither.
 struct ElementRequest {
     Optional<String> selector {};
     Optional<u64> ref {};
     String text {};
-    // The key of a press, and what is held with it.
+    Pointer pointer {};
+    // The key of a press, and what is held with it or with the pointer.
     Key key {};
     Web::UIEvents::KeyModifier modifiers { Web::UIEvents::KeyModifier::Mod_None };
     // The keys that type the text of a fill with `keys`, one for each character, and Backspace for no text.

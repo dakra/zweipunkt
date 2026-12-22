@@ -9,6 +9,7 @@
 #include <AK/HashTable.h>
 #include <AK/JsonArray.h>
 #include <AK/Math.h>
+#include <AK/NumericLimits.h>
 #include <AK/QuickSort.h>
 #include <AK/StringBuilder.h>
 #include <AK/Utf8View.h>
@@ -171,6 +172,72 @@ Optional<Key> key_from(StringView name)
     }
 }
 
+static ErrorOr<Optional<Gfx::IntPoint>> place_from(JsonObject const& object)
+{
+    if (!object.has("x"sv) && !object.has("y"sv))
+        return Optional<Gfx::IntPoint> {};
+    auto x = object.get_u64("x"sv);
+    auto y = object.get_u64("y"sv);
+    if (!x.has_value() || !y.has_value())
+        return Error::from_string_literal("a place in an element needs an x and a y, which are whole numbers from 0 on");
+    // NB: No picture is as large as this.
+    constexpr u64 maximum = NumericLimits<int>::max();
+    return Gfx::IntPoint { static_cast<int>(min(*x, maximum)), static_cast<int>(min(*y, maximum)) };
+}
+
+static ErrorOr<Pointer::End> end_of_drag_from(JsonObject const& object)
+{
+    auto to = object.get_object("to"sv);
+    if (!to.has_value() || to->has("selector"sv) == to->has("ref"sv))
+        return Error::from_string_literal("drag needs a to, which is an object with a selector or a ref");
+    Pointer::End end;
+    if (to->has("ref"sv)) {
+        if (auto ref = to->get_string("ref"sv); ref.has_value())
+            end.ref = ref_from(*ref);
+        if (!end.ref.has_value())
+            return Error::from_string_literal("a ref is e and a number, as a snapshot gives it");
+    } else {
+        end.selector = to->get_string("selector"sv).copy();
+        if (!end.selector.has_value())
+            return Error::from_string_literal("the selector is not a string");
+    }
+    end.place = TRY(place_from(*to));
+    return end;
+}
+
+static ErrorOr<Pointer> pointer_from(StringView type, JsonObject const& object)
+{
+    Pointer pointer;
+    pointer.place = TRY(place_from(object));
+    if (type == "click"sv) {
+        if (object.has("button"sv)) {
+            auto button = object.get_string("button"sv).map([](auto const& name) { return mouse_button_from_name(name); }).value_or({});
+            if (!button.has_value() || !first_is_one_of(*button, MouseButton::Primary, MouseButton::Middle, MouseButton::Secondary))
+                return Error::from_string_literal("the button of a click is left, middle or right");
+            pointer.button = *button;
+        }
+        if (object.has("clicks"sv)) {
+            pointer.clicks = object.get_i32("clicks"sv).value_or(0);
+            if (pointer.clicks < 1 || pointer.clicks > 3)
+                return Error::from_string_literal("the clicks of a click are 1, 2 or 3");
+        }
+    } else if (type == "drag"sv) {
+        pointer.to = TRY(end_of_drag_from(object));
+    } else if (type == "wheel"sv) {
+        for (auto key : { "dx"sv, "dy"sv }) {
+            if (!object.has(key))
+                continue;
+            auto delta = object.get_double_with_precision_loss(key);
+            if (!delta.has_value() || !(fabs(*delta) <= maximum_wheel_delta))
+                return Error::from_string_literal("the dx and dy of a wheel are numbers of at most 1000000");
+            (key == "dx"sv ? pointer.delta_x : pointer.delta_y) = *delta;
+        }
+        if (pointer.delta_x == 0 && pointer.delta_y == 0)
+            return Error::from_string_literal("wheel needs a dx or a dy that is not 0");
+    }
+    return pointer;
+}
+
 ErrorOr<ElementRequest> element_request_from(StringView type, JsonObject const& object)
 {
     ElementRequest request;
@@ -229,6 +296,14 @@ ErrorOr<ElementRequest> element_request_from(StringView type, JsonObject const& 
             return Error::from_string_literal("the key of a press is the name of a key, such as Return, or one character");
         request.key = *key;
         request.modifiers = modifiers_from_protocol(object.get_u32("modifiers"sv).value_or(0));
+    }
+    if (type.is_one_of("click"sv, "hover"sv, "drag"sv, "wheel"sv))
+        request.pointer = TRY(pointer_from(type, object));
+    if (type.is_one_of("click"sv, "drag"sv, "wheel"sv) && object.has("modifiers"sv)) {
+        auto modifiers = object.get_u32("modifiers"sv);
+        if (!modifiers.has_value() || *modifiers > 31)
+            return Error::from_string_literal("the modifiers are a sum of 1, 2, 4, 8 and 16");
+        request.modifiers = modifiers_from_protocol(*modifiers);
     }
     if (is_snapshot) {
         auto offset = object.get_u64("offset"sv);

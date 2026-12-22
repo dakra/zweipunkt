@@ -66,7 +66,6 @@ using ZweipunktProtocol::minimum_device_pixel_ratio;
 using ZweipunktProtocol::Viewport;
 using ZweipunktProtocol::viewport_from;
 
-static constexpr double maximum_wheel_delta = 1'000'000;
 static constexpr int maximum_history_delta = 10'000;
 
 static constexpr size_t maximum_favicon_bytes = 1 * MiB;
@@ -99,6 +98,7 @@ static constexpr auto popup_url_timeout = AK::Duration::from_seconds(2);
 // open after this time holds the page up until somebody answers it.
 static constexpr auto dialog_answer_grace = AK::Duration::from_milliseconds(300);
 static constexpr auto dialog_in_the_way = "a dialog holds the page up; dialog_closed answers it"sv;
+static constexpr auto dialog_in_the_way_of_drag = "a dialog holds the page up, so the drag was not over; dialog_closed answers it"sv;
 
 // These make text fit for the wire: valid UTF-8, with a replacement character for what is not, of a bounded length.
 static String wire_text(StringView text)
@@ -489,10 +489,15 @@ ZweipunktWebView::ZweipunktWebView(Core::AnonymousBuffer theme, Web::DevicePixel
         // What waits for an element goes on in this document. A page of another process may not answer what it was
         // asked, so this one is asked.
         Vector<u64> unanswered;
+        Vector<u64> dragging;
         for (auto const& [id, element] : m_element_requests) {
             if (element.question != 0 && element.asked.ptr() != &page())
                 unanswered.append(id);
+            if (element.drag.has_value())
+                dragging.append(id);
         }
+        for (auto id : dragging)
+            finish_element_request(id, "the page went to another document, so the drag was not over"_string);
         for (auto id : unanswered)
             ask_about_element(id);
     };
@@ -842,8 +847,10 @@ void ZweipunktWebView::drop_requests_from(Optional<u64> control_connection)
             return false;
         element.timeout->stop();
         element.retry->stop();
+        cancel_drag(element);
         return true;
     });
+    update_visibility();
     if (m_pending_screenshot.has_value() && is_dropped(m_pending_screenshot->request))
         (void)take_pending_screenshot();
 }
@@ -980,10 +987,16 @@ void ZweipunktWebView::client_went_away()
     update_visibility();
 }
 
+// A page handles the moves of the pointer and scrolls with its rendering.
+static bool needs_rendering(auto const& element)
+{
+    return element.awaits_scrolling || element.type.is_one_of("drag"sv, "wheel"sv);
+}
+
 // A view is visible to a client that knows it and has not hidden it; the visibility the last client chose comes back
-// for the next one. Its page renders then, and while a screenshot of it is being taken. The page of a view with an
-// owner always renders: to its scripts a page that a program works on is in no background tab, whose animation frames
-// and observers do not run and whose timers are slowed.
+// for the next one. Its page renders then, and while a screenshot of it is being taken or a drag or a wheel is under
+// way. The page of a view with an owner always renders: to its scripts a page that a program works on is in no
+// background tab, whose animation frames and observers do not run and whose timers are slowed.
 void ZweipunktWebView::update_visibility()
 {
     if (is_visible_to_client())
@@ -998,7 +1011,8 @@ void ZweipunktWebView::update_visibility()
         });
     }
 
-    auto renders = is_visible_to_client() || m_pending_screenshot.has_value() || m_owner.has_value();
+    auto moves_pointer = any_of(m_element_requests, [](auto const& request) { return needs_rendering(request.value); });
+    auto renders = is_visible_to_client() || m_pending_screenshot.has_value() || moves_pointer || m_owner.has_value();
     if (renders == m_renders)
         return;
     m_renders = renders;
@@ -1362,7 +1376,7 @@ void ZweipunktWebView::handle_message(StringView type, JsonObject const& object)
         handle_eval(object);
     } else if (type == "complete"sv) {
         handle_complete(object);
-    } else if (type.is_one_of("click"sv, "fill"sv, "press"sv, "hover"sv, "wait_for"sv, "wait_for_load"sv, "request_snapshot"sv)) {
+    } else if (type.is_one_of("click"sv, "fill"sv, "press"sv, "hover"sv, "drag"sv, "wheel"sv, "wait_for"sv, "wait_for_load"sv, "request_snapshot"sv)) {
         handle_element_request(type, object);
     } else if (type == "set_console"sv) {
         m_console_enabled = object.get_bool("enabled"sv).value_or(false);
@@ -1407,6 +1421,32 @@ static Web::MouseEvent mouse_event(Web::MouseEvent::Type type, Gfx::IntPoint pos
     event.buttons = buttons;
     event.modifiers = modifiers;
     return event;
+}
+
+static Web::MouseEvent wheel_event(Gfx::IntPoint position, double delta_x, double delta_y, Web::WheelDeltaPrecision precision, MouseButton buttons, KeyModifier modifiers)
+{
+    auto event = mouse_event(Web::MouseEvent::Type::MouseWheel, position, MouseButton::None, buttons, modifiers);
+    event.wheel_delta_x = delta_x;
+    event.wheel_delta_y = delta_y;
+    event.wheel_tick_120ths_x = Web::wheel_tick_120ths_from_pixel_delta(event.wheel_delta_x, precision);
+    event.wheel_tick_120ths_y = Web::wheel_tick_120ths_from_pixel_delta(event.wheel_delta_y, precision);
+    event.wheel_delta_precision = precision;
+    return event;
+}
+
+// The pointer goes to the point, and the button is pressed there and released.
+static Vector<Web::MouseEvent> click_events(Gfx::IntPoint position, MouseButton button, KeyModifier modifiers, int click_count)
+{
+    auto move = mouse_event(Web::MouseEvent::Type::MouseMove, position, MouseButton::None, MouseButton::None, modifiers);
+    auto down = mouse_event(Web::MouseEvent::Type::MouseDown, position, button, button, modifiers);
+    auto up = mouse_event(Web::MouseEvent::Type::MouseUp, position, button, MouseButton::None, modifiers);
+    down.click_count = click_count;
+    up.click_count = click_count;
+    Vector<Web::MouseEvent> events;
+    events.append(AK::move(move));
+    events.append(AK::move(down));
+    events.append(AK::move(up));
+    return events;
 }
 
 void ZweipunktWebView::handle_mouse(JsonObject const& object)
@@ -1461,17 +1501,11 @@ void ZweipunktWebView::handle_mouse(JsonObject const& object)
         auto precision = object.get_bool("precise"sv).value_or(false) ? Web::WheelDeltaPrecision::Precise : Web::WheelDeltaPrecision::Discrete;
         auto delta_x = number(object, "dx"sv).value_or(0);
         auto delta_y = number(object, "dy"sv).value_or(0);
-        if (!isfinite(delta_x) || !isfinite(delta_y) || fabs(delta_x) > maximum_wheel_delta || fabs(delta_y) > maximum_wheel_delta) {
+        if (!isfinite(delta_x) || !isfinite(delta_y) || fabs(delta_x) > ZweipunktProtocol::maximum_wheel_delta || fabs(delta_y) > ZweipunktProtocol::maximum_wheel_delta) {
             send_error("wheel deltas are out of range"sv);
             return;
         }
-        auto event = mouse_event(Web::MouseEvent::Type::MouseWheel, position, MouseButton::None, m_held_mouse_buttons, modifiers);
-        event.wheel_delta_x = delta_x;
-        event.wheel_delta_y = delta_y;
-        event.wheel_tick_120ths_x = Web::wheel_tick_120ths_from_pixel_delta(event.wheel_delta_x, precision);
-        event.wheel_tick_120ths_y = Web::wheel_tick_120ths_from_pixel_delta(event.wheel_delta_y, precision);
-        event.wheel_delta_precision = precision;
-        enqueue_input_event(move(event));
+        enqueue_input_event(wheel_event(position, delta_x, delta_y, precision, m_held_mouse_buttons, modifiers));
     } else if (kind == "leave"sv) {
         enqueue_input_event(mouse_event(Web::MouseEvent::Type::MouseLeave, {}, MouseButton::None, MouseButton::None, modifiers));
     } else {
@@ -2614,7 +2648,7 @@ void ZweipunktWebView::did_prepare_hint_activation(WebContentPage& page, u64 req
     HintClick click { session_id.as_integer<u64>(), {}, page, MonotonicTime::now() + hint_answer_timeout };
     // NB: A page that closed does not tell how its click ended.
     m_hint_clicks.remove_all_matching([](auto const&, auto const& click) { return !click.element_page->is_open(); });
-    click_guarded(prepared->position, [&](Vector<u64> event_ids) {
+    send_guarded(click_events(prepared->position, MouseButton::Primary, KeyModifier::Mod_None, 1), [&](Vector<u64> event_ids) {
         for (auto& guard : prepared->guards) {
             guard.page->async_hints_guard_click(request_id, guard.element, guard.frame, guard.root, event_ids);
             click.pages.append(guard.page);
@@ -2670,24 +2704,137 @@ Optional<ZweipunktWebView::PreparedClick> ZweipunktWebView::prepared_click(WebCo
     return click;
 }
 
-void ZweipunktWebView::click_guarded(Gfx::IntPoint position, Function<void(Vector<u64> event_ids)> const& guard)
+void ZweipunktWebView::send_guarded(Vector<Web::MouseEvent> events, Function<void(Vector<u64> event_ids)> const& guard)
 {
     auto first_id = next_input_event_id();
-    guard({ first_id, first_id + 1, first_id + 2 });
+    Vector<u64> event_ids;
+    for (size_t index = 0; index < events.size(); ++index)
+        event_ids.append(first_id + index);
+    guard(event_ids);
 
     // NB: The events take the connection the guards took, after them.
-    enqueue_input_event_bypassing_compositor(mouse_event(Web::MouseEvent::Type::MouseMove, position, MouseButton::None, MouseButton::None, KeyModifier::Mod_None));
-    auto down = mouse_event(Web::MouseEvent::Type::MouseDown, position, MouseButton::Primary, MouseButton::Primary, KeyModifier::Mod_None);
-    down.click_count = 1;
-    enqueue_input_event_bypassing_compositor(move(down));
-    auto up = mouse_event(Web::MouseEvent::Type::MouseUp, position, MouseButton::Primary, MouseButton::None, KeyModifier::Mod_None);
-    up.click_count = 1;
-    enqueue_input_event_bypassing_compositor(move(up));
-    VERIFY(next_input_event_id() == first_id + 3);
+    for (auto& event : events)
+        enqueue_input_event_bypassing_compositor(move(event));
 }
 
 static constexpr auto element_retry_interval = AK::Duration::from_milliseconds(100);
 static constexpr auto input_retry_interval = AK::Duration::from_milliseconds(5);
+
+void ZweipunktWebView::press_on_element(ElementRequest& element)
+{
+    element.click = m_server.next_request_id();
+    element.guards.clear();
+    auto events = click_events(element.prepared->position, element.pointer.button, element.modifiers, element.clicks_made + 1);
+    if (element.type == "drag"sv)
+        events.take_last();
+    send_guarded(move(events), [&](Vector<u64> event_ids) {
+        for (auto& guard : element.prepared->guards) {
+            guard.page->async_hints_guard_click(element.click, guard.element, guard.frame, guard.root, event_ids);
+            element.guards.append(guard.page);
+        }
+    });
+    // NB: A dialog can hold the click up.
+    element.retry->start(element_retry_interval);
+}
+
+// The steps that the pointer of a drag goes in, the last two of which are at its end.
+static constexpr int moves_of_drag = 10;
+
+void ZweipunktWebView::continue_drag(u64 id)
+{
+    auto& element = m_element_requests.find(id)->value;
+    auto& drag = *element.drag;
+    if (has_pending_input_event(drag.last_move)) {
+        if (dialog_that_holds_the_page_up().has_value()) {
+            finish_element_request(id, MUST(String::from_utf8(dialog_in_the_way_of_drag)));
+            return;
+        }
+        element.retry->start(input_retry_interval);
+        return;
+    }
+    if (drag.moves < moves_of_drag) {
+        ++drag.moves;
+        auto begin = element.prepared->position;
+        auto way = drag.end - begin;
+        auto moves_on_the_way = moves_of_drag - 1;
+        drag.position = begin + way * min(drag.moves, moves_on_the_way) / moves_on_the_way;
+        enqueue_input_event_bypassing_compositor(mouse_event(Web::MouseEvent::Type::MouseMove, drag.position, MouseButton::None, MouseButton::Primary, element.modifiers));
+        drag.last_move = next_input_event_id() - 1;
+        element.retry->start(input_retry_interval);
+        return;
+    }
+    auto up = mouse_event(Web::MouseEvent::Type::MouseUp, drag.end, MouseButton::Primary, MouseButton::None, element.modifiers);
+    up.click_count = 1;
+    // NB: The page that has the press gets no release that hits something over its frame.
+    Vector<Web::MouseEvent> release;
+    release.append(move(up));
+    send_guarded(move(release), [&](Vector<u64> event_ids) {
+        for (auto& guard : element.prepared->guards) {
+            if (guard.frame.has_value())
+                guard.page->async_hints_guard_click(element.click, {}, guard.frame, guard.root, event_ids);
+        }
+    });
+    element.release = ElementRequest::Release { exchange(element.click, 0), drag.end };
+    element.drag.clear();
+    element.input = next_input_event_id() - 1;
+    element.input_page = element.asked;
+    element.awaits_load = true;
+    element.settles_again = true;
+    ask_about_element(id);
+}
+
+void ZweipunktWebView::cancel_drag(ElementRequest& element)
+{
+    if (!element.drag.has_value() || element.click == 0)
+        return;
+    auto has_open_page = false;
+    for (auto& guarding : element.guards) {
+        if (!guarding->is_open())
+            continue;
+        guarding->async_hints_cancel_click(element.click);
+        has_open_page = true;
+    }
+    // NB: A move of the drag that the page has yet to handle comes after the cancel, with its button pressed.
+    if (has_open_page && element.drag->moves != 0)
+        enqueue_input_event_bypassing_compositor(mouse_event(Web::MouseEvent::Type::MouseMove, element.drag->position, MouseButton::None, MouseButton::None, KeyModifier::Mod_None));
+}
+
+void ZweipunktWebView::turn_wheel(u64 id, WebContentPage& page, Gfx::IntPoint position)
+{
+    auto& element = m_element_requests.find(id)->value;
+    enqueue_input_event_bypassing_compositor(mouse_event(Web::MouseEvent::Type::MouseMove, position, MouseButton::None, MouseButton::None, element.modifiers));
+    enqueue_input_event(wheel_event(position, element.pointer.delta_x, element.pointer.delta_y, Web::WheelDeltaPrecision::Discrete, MouseButton::None, element.modifiers));
+    element.input = next_input_event_id() - 1;
+    element.input_page = page;
+    element.awaits_scrolling = true;
+    element.awaits_load = true;
+    element.settles_again = true;
+    ask_about_element(id);
+}
+
+void ZweipunktWebView::ask_about_scrolling(u64 id)
+{
+    auto& element = m_element_requests.find(id)->value;
+    while (!element.pages_to_ask.is_empty()) {
+        auto asked = element.pages_to_ask.take_first();
+        if (!asked->is_open())
+            continue;
+        element.question = m_server.next_request_id();
+        element.asked = asked;
+        asked->async_act_on_element(element.question, "scrolls"_string, {}, {}, {}, {}, {}, {}, 0);
+        // NB: A dialog can hold the page up.
+        element.retry->start(element_retry_interval);
+        return;
+    }
+    element.awaits_scrolling = false;
+    ask_about_element(id);
+}
+
+// The element, as a message names it.
+static String name_of(Optional<String> const& selector, Optional<u64> ref)
+{
+    return ref.has_value() ? wire_formatted("e{}", *ref) : wire_formatted("what {} finds", selector.value_or({}));
+}
 
 void ZweipunktWebView::did_finish_hint_activation(WebContentPage& page, u64 request_id, bool clicked)
 {
@@ -2704,28 +2851,54 @@ void ZweipunktWebView::did_finish_hint_activation(WebContentPage& page, u64 requ
         }
     };
     Optional<u64> element_id;
+    Optional<u64> unreleased_drag_id;
     for (auto const& [id, element] : m_element_requests) {
         if (element.click == request_id && guards_the_click(element.guards))
             element_id = id;
+        if (element.release.has_value() && element.release->click == request_id && !clicked && guards_the_click(element.guards))
+            unreleased_drag_id = id;
+    }
+    if (unreleased_drag_id.has_value()) {
+        auto& element = m_element_requests.find(*unreleased_drag_id)->value;
+        cancel(element.guards);
+        // NB: What covers the frame had the last moves, with the button pressed.
+        enqueue_input_event_bypassing_compositor(mouse_event(Web::MouseEvent::Type::MouseMove, element.release->position, MouseButton::None, MouseButton::None, KeyModifier::Mod_None));
+        finish_element_request(*unreleased_drag_id, "the release did not reach the frame where the drag ends, as when something covers it, so the drag was not over"_string);
+        return;
     }
     if (element_id.has_value()) {
         auto& element = m_element_requests.find(*element_id)->value;
         if (!clicked) {
             cancel(element.guards);
-            if (element.type != "click"sv) {
+            if (element.type == "dialog_closed"sv) {
                 finish_element_request(*element_id, "the dialog was closed, but the click that it held up did not reach its element"_string);
+                return;
+            }
+            if (element.clicks_made != 0) {
+                finish_element_request(*element_id, wire_formatted("{} moved or was covered after {} of {} clicks, so the rest were not made", name_of(element.selector, element.ref), element.clicks_made, element.pointer.clicks));
                 return;
             }
             // Nothing was clicked: the press was dropped, or cancelled when the release missed. The element is looked
             // for again, as one that is covered: a page that puts in what it fetched moves what is below.
             element.click = 0;
             element.guards.clear();
+            element.drag.clear();
             element.obstacle = "moved"_string;
+            element.obstacle_is_at_end = false;
             element.retry->start(element_retry_interval);
             return;
         }
         if (element.asked.ptr() != &page)
             return;
+        if (element.drag.has_value()) {
+            element.drag->is_pressed = true;
+            continue_drag(*element_id);
+            return;
+        }
+        if (element.type == "click"sv && ++element.clicks_made < element.pointer.clicks) {
+            press_on_element(element);
+            return;
+        }
         // The page has had the click. A load that began meanwhile is waited for.
         // NB: A request that a script of the page made with the click can be told a task later.
         element.click = 0;
@@ -2746,6 +2919,9 @@ void ZweipunktWebView::did_finish_hint_activation(WebContentPage& page, u64 requ
     }
 
     auto click = m_hint_clicks.get(request_id);
+    // NB: The request of a drag can be over before a page says that it had no release. Pages without the drag ignore this.
+    if (!click.has_value() && !clicked)
+        cancel(pages_with_documents());
     if (!click.has_value() || !any_of(click->pages, [&](auto const& guarding) { return guarding.ptr() == &page; }))
         return;
     if (clicked && click->element_page.ptr() != &page)
@@ -2771,6 +2947,10 @@ static StringView what_was_done(auto const& element)
     auto const& type = element.type;
     if (type == "click"sv)
         return "the click was made"sv;
+    if (type == "drag"sv)
+        return "the drag was made"sv;
+    if (type == "wheel"sv)
+        return "the wheel was turned"sv;
     if (type == "press"sv)
         return "the key was pressed"sv;
     if (type == "fill"sv)
@@ -2821,6 +3001,7 @@ u64 ZweipunktWebView::add_element_request(JsonValue request, StringView type, Zw
             .selector = move(element.selector),
             .ref = element.ref,
             .text = move(element.text),
+            .pointer = move(element.pointer),
             .key = element.key,
             .modifiers = element.modifiers,
             .keys = move(element.keys),
@@ -2832,6 +3013,8 @@ u64 ZweipunktWebView::add_element_request(JsonValue request, StringView type, Zw
             .retry = retry,
         });
     timeout->start();
+    if (type.is_one_of("drag"sv, "wheel"sv))
+        update_visibility();
     return id;
 }
 
@@ -2845,6 +3028,8 @@ bool ZweipunktWebView::load_is_under_way(Optional<u64> loads_before) const
         return true;
     return is_loading() && loads_before != m_loads_begun;
 }
+
+static constexpr auto scrolling_retry_interval = AK::Duration::from_milliseconds(30);
 
 // How long the answer to a click or other input waits for what the page does once it has handled it, and how long
 // the page has for what it does with the last answer of the network, as to show it at the next frame.
@@ -2947,6 +3132,10 @@ void ZweipunktWebView::ask_about_element(u64 id)
         return;
     auto& element = found->value;
     auto is_wait_for_load = element.type == "wait_for_load"sv;
+    if (element.drag.has_value() && element.drag->is_pressed) {
+        continue_drag(id);
+        return;
+    }
     if (is_wait_for_load || element.type == "dialog_closed"sv || element.click != 0 || element.awaits_load) {
         // What is waited for: the page that guards a click to say how it ended, or the page to handle the keys of a
         // press and to run the tasks that they queued, then a load and the downloads that began since they were sent.
@@ -2957,9 +3146,15 @@ void ZweipunktWebView::ask_about_element(u64 id)
         if (has_sent_input && (element.question == 0 || element.asked.ptr() != &settling)) {
             element.question = m_server.next_request_id();
             element.asked = settling;
-            settling.async_act_on_element(element.question, "settled"_string, {}, {}, {}, {}, {}, 0);
+            settling.async_act_on_element(element.question, "settled"_string, {}, {}, {}, {}, {}, {}, 0);
         }
-        auto waits_for_input = element.click != 0 || element.input != 0 || element.awaits_tasks;
+        // NB: A page that a dialog holds up scrolls no further.
+        if (element.awaits_scrolling && element.input == 0 && !element.awaits_tasks && (element.question == 0 || !hosts_a_document(*element.asked)) && !dialog_that_holds_the_page_up().has_value()) {
+            element.pages_to_ask = pages_with_documents();
+            ask_about_scrolling(id);
+            return;
+        }
+        auto waits_for_input = element.click != 0 || element.input != 0 || element.awaits_tasks || element.awaits_scrolling;
         auto waits_for_load = is_wait_for_load ? load_is_under_way() : element.awaits_load && load_is_under_way(element.loads_before);
         auto waits_for_download = download_under_way(element).has_value();
         // A document that stays is waited for until it has what it asked the network for, and then runs its tasks
@@ -2992,11 +3187,16 @@ void ZweipunktWebView::ask_about_element(u64 id)
                 finish_element_request(id, is_for_control_connection ? MUST(String::from_utf8(dialog_in_the_way)) : "a dialog holds the page up"_string);
                 return;
             }
+            if (element.drag.has_value()) {
+                finish_element_request(id, MUST(String::from_utf8(dialog_in_the_way_of_drag)));
+                return;
+            }
             // NB: Of two clicks that the dialog holds up, the later one is kept, unless the first has missed.
             if (!m_held_up_wait.has_value() || m_held_up_wait->dialog != *dialog || (!m_held_up_wait->click_missed && element.click >= m_held_up_wait->click)) {
                 m_held_up_wait = HeldUpWait { *dialog, element.click, element.asked, element.guards, element.loads_before, element.requests_before };
                 m_held_up_wait->input = element.input;
                 m_held_up_wait->input_page = element.input_page;
+                m_held_up_wait->awaits_scrolling = element.awaits_scrolling;
             }
             finish_element_request(id, {});
             return;
@@ -3062,8 +3262,8 @@ void ZweipunktWebView::retry_element_request(u64 id)
 // that it does not hold up what the other pages have.
 static constexpr auto frame_page_grace = AK::Duration::from_milliseconds(500);
 
-// NB: The refs that a page gives beyond these for one answer are not kept from the pages that are asked later. A click
-//     and a hover give one at most, to what covers the element.
+// NB: The refs that a page gives beyond these for one answer are not kept from the pages that are asked later. What the
+//     pointer is for gives one at most, to what covers the element.
 static constexpr u64 refs_for_an_outline = 1'000'000;
 static constexpr u64 refs_for_a_cover = 1;
 
@@ -3081,7 +3281,7 @@ void ZweipunktWebView::ask_next_page_about_element(u64 id)
     if (element.has_grace)
         element.retry->start(frame_page_grace);
     if (element.places_frames) {
-        asked->async_act_on_element(element.question, "place_frames"_string, {}, {}, {}, {}, {}, 0);
+        asked->async_act_on_element(element.question, "place_frames"_string, {}, {}, {}, {}, {}, {}, 0);
         return;
     }
     if (element.type == "request_snapshot"sv) {
@@ -3093,6 +3293,29 @@ void ZweipunktWebView::ask_next_page_about_element(u64 id)
     // it: no other hears the text of a fill, and one that answers too late has done nothing to its documents.
     element.finds = element.has_grace && element.type != "wait_for"sv;
     act_on_element_of(element, asked);
+}
+
+// The pointer of a request as the page is told of it.
+static JsonValue pointer_for_page(ZweipunktProtocol::Pointer const& pointer)
+{
+    auto set_place = [](JsonObject& object, Optional<Gfx::IntPoint> place) {
+        if (!place.has_value())
+            return;
+        object.set("x"sv, place->x());
+        object.set("y"sv, place->y());
+    };
+    JsonObject object;
+    set_place(object, pointer.place);
+    if (pointer.to.has_value()) {
+        JsonObject to;
+        if (pointer.to->ref.has_value())
+            to.set("ref"sv, *pointer.to->ref);
+        else
+            to.set("selector"sv, *pointer.to->selector);
+        set_place(to, pointer.to->place);
+        object.set("to"sv, move(to));
+    }
+    return object;
 }
 
 void ZweipunktWebView::act_on_element_of(ElementRequest& element, WebContentPage& asked)
@@ -3114,8 +3337,8 @@ void ZweipunktWebView::act_on_element_of(ElementRequest& element, WebContentPage
         element.popup_blocked = {};
     }
     auto text = element.finds ? Utf16String {} : Utf16String::from_utf8(element.text);
-    auto first_new_ref = action.is_one_of("click"sv, "hover"sv) ? keep_refs_for_answer(element, refs_for_a_cover) : 0;
-    asked.async_act_on_element(element.question, move(action), selector.value_or({}), element.ref, move(text), {}, hidden_frames_of(element, asked), first_new_ref);
+    auto first_new_ref = action.is_one_of("click"sv, "hover"sv, "drag"sv, "wheel"sv) ? keep_refs_for_answer(element, refs_for_a_cover) : 0;
+    asked.async_act_on_element(element.question, move(action), selector.value_or({}), element.ref, move(text), pointer_for_page(element.pointer), {}, hidden_frames_of(element, asked), first_new_ref);
 }
 
 Vector<Web::HTML::CrossProcessId> ZweipunktWebView::hidden_frames_of(ElementRequest const& element, WebContentPage const& page) const
@@ -3151,7 +3374,7 @@ void ZweipunktWebView::show_next_frame(u64 id)
             continue;
         element.question = m_server.next_request_id();
         element.asked = shown.around;
-        shown.around->async_act_on_element(element.question, "show_frame"_string, {}, {}, {}, shown.frame, {}, 0);
+        shown.around->async_act_on_element(element.question, "show_frame"_string, {}, {}, {}, {}, shown.frame, {}, 0);
         element.has_grace = true;
         element.retry->start(frame_page_grace);
         return;
@@ -3224,9 +3447,20 @@ void ZweipunktWebView::finish_outline(u64 id)
 
 String ZweipunktWebView::element_error(ElementRequest const& element, StringView obstacle)
 {
-    auto selector = element.selector.value_or({});
-    // The element, as the message names it.
-    auto found = element.ref.has_value() ? wire_formatted("e{}", *element.ref) : wire_formatted("what {} finds", selector);
+    auto const is_at_end = element.obstacle_is_at_end;
+    auto const& ref = is_at_end ? element.pointer.to->ref : element.ref;
+    auto const& place = is_at_end ? element.pointer.to->place : element.pointer.place;
+    auto selector = (is_at_end ? element.pointer.to->selector : element.selector).value_or({});
+    auto found = name_of(selector, ref);
+
+    if (is_at_end && obstacle == "stale"sv)
+        return wire_formatted("{} names no element in the document of {}", found, name_of(element.selector, element.ref));
+    if (is_at_end && obstacle == "missing"sv)
+        return wire_formatted("nothing in the document of {} matches {}", name_of(element.selector, element.ref), selector);
+    if (obstacle == "apart"sv)
+        return wire_formatted("{} and {} are not in view at the same time, which a larger viewport may change", found, name_of(element.pointer.to->selector, element.pointer.to->ref));
+    if (obstacle == "outside"sv)
+        return wire_formatted("{} has no place {}, {}: its picture is {} pixels wide and {} high", found, place->x(), place->y(), element.picture.width(), element.picture.height());
 
     if (obstacle == "loading"sv)
         return "the page still loads"_string;
@@ -3235,15 +3469,19 @@ String ZweipunktWebView::element_error(ElementRequest const& element, StringView
     if (obstacle == "missing"sv)
         return element.selector.has_value() ? wire_formatted("nothing matches {}", selector) : "the view has no page"_string;
     if (obstacle == "hidden"sv)
-        return element.ref.has_value() ? wire_formatted("{} does not show", found) : wire_formatted("nothing that matches {} shows", selector);
+        return ref.has_value() ? wire_formatted("{} does not show", found) : wire_formatted("nothing that matches {} shows", selector);
     if (obstacle == "silent"sv)
         return wire_formatted("a frame of the page gave no answer, and the rest of the page does not have {}", element.ref.has_value() ? found : wire_formatted("what {} matches", selector));
     if (obstacle == "disabled"sv)
         return wire_formatted("{} is disabled", found);
     if (obstacle == "read_only"sv)
         return wire_formatted("{} is read-only", found);
-    if (obstacle == "covered"sv)
-        return element.covered_by.has_value() ? wire_formatted("{} is covered by {}", found, *element.covered_by) : wire_formatted("{} is covered", found);
+    if (obstacle == "covered"sv) {
+        auto covered = place.has_value() ? wire_formatted("{} is covered at {}, {}", found, place->x(), place->y()) : wire_formatted("{} is covered", found);
+        return element.covered_by.has_value() ? wire_formatted("{} by {}", covered, *element.covered_by) : covered;
+    }
+    if (obstacle == "moved"sv && element.type == "drag"sv)
+        return wire_formatted("{} moved or was covered before each press, so nothing was dragged", found);
     if (obstacle == "moved"sv)
         return wire_formatted("{} moved or was covered before each click, so nothing was clicked", found);
     if (obstacle == "unfocused"sv)
@@ -3279,6 +3517,9 @@ void ZweipunktWebView::did_act_on_element(WebContentPage& page, u64 question, Js
     element.retry->stop();
     auto const* answer = result.is_object() ? &result.as_object() : nullptr;
     auto status = answer ? answer->get_string("status"sv).value_or({}) : String {};
+    auto is_at_end = status == "to"sv;
+    if (is_at_end)
+        status = answer->get_string("obstacle"sv).value_or({});
     // A page told of the frames in its documents: those of the view that are in a document that the page hosts.
     if (element.places_frames) {
         // NB: Whether the frames of a page that gave no answer show is not known, so what is in them is left alone.
@@ -3330,6 +3571,15 @@ void ZweipunktWebView::did_act_on_element(WebContentPage& page, u64 question, Js
         return;
     }
 
+    // NB: What several pages scroll is over once each has said so, one after the other.
+    if (element.awaits_scrolling && element.input == 0 && !element.awaits_tasks) {
+        if (status == "scrolling"sv)
+            element.retry->start(scrolling_retry_interval);
+        else
+            ask_about_scrolling(*id);
+        return;
+    }
+
     // The page of a frame has the element, and is told what to do with it.
     // NB: It has the rest of the time for that, as the page of the top-level document has: what one page has begun is
     // not left to the next.
@@ -3352,7 +3602,7 @@ void ZweipunktWebView::did_act_on_element(WebContentPage& page, u64 question, Js
     // was silent, before that nothing matches.
     if (!in_time)
         status = "silent"_string;
-    if (status.is_one_of("missing"sv, "hidden"sv, "stale"sv, "silent"sv)) {
+    if (!is_at_end && status.is_one_of("missing"sv, "hidden"sv, "stale"sv, "silent"sv)) {
         if (element.obstacle_of_round.is_empty() || status == "hidden"sv || (status == "silent"sv && element.obstacle_of_round != "hidden"sv))
             element.obstacle_of_round = status;
         element.pages_to_ask.remove_all_matching([](auto const& to_ask) { return !to_ask->is_open(); });
@@ -3415,13 +3665,21 @@ void ZweipunktWebView::did_act_on_element(WebContentPage& page, u64 question, Js
         ask_about_element(*id);
         return;
     }
-    if (status.is_one_of("missing"sv, "hidden"sv, "silent"sv, "disabled"sv, "read_only"sv, "covered"sv, "dialog"sv, "paused"sv)) {
+    element.obstacle_is_at_end = is_at_end && element.pointer.to.has_value();
+    auto const& place = element.obstacle_is_at_end ? element.pointer.to->place : element.pointer.place;
+    if ((status == "outside"sv && !place.has_value()) || (status == "apart"sv && !element.pointer.to.has_value())) {
+        finish_element_request(*id, "the page gave an answer that cannot be used"_string);
+        return;
+    }
+    if (status.is_one_of("missing"sv, "hidden"sv, "silent"sv, "disabled"sv, "read_only"sv, "covered"sv, "outside"sv, "apart"sv, "dialog"sv, "paused"sv)) {
         if (status == "dialog"sv && ZweipunktServer::control_connection_of(element.request).has_value() && dialog_that_holds_the_page_up().has_value()) {
             finish_element_request(*id, MUST(String::from_utf8(dialog_in_the_way)));
             return;
         }
         element.obstacle = move(status);
         element.covered_by = answer ? answer->get_string("by"sv).copy() : Optional<String> {};
+        if (element.obstacle == "outside"sv)
+            element.picture = { integer(*answer, "width"sv), integer(*answer, "height"sv) };
         element.retry->start(element_retry_interval);
         return;
     }
@@ -3460,20 +3718,24 @@ void ZweipunktWebView::did_act_on_element(WebContentPage& page, u64 question, Js
         return;
     }
 
-    if (status == "click"sv && element.type == "click"sv && node.has_value()) {
-        if (auto click = prepared_click(page, *answer, Web::UniqueNodeID { static_cast<i64>(*node) }); click.has_value()) {
-            element.click = m_server.next_request_id();
+    if (status == "click"sv && element.type.is_one_of("click"sv, "drag"sv, "wheel"sv) && node.has_value()) {
+        // NB: Both points of a drag are in the viewport of one local root.
+        auto to_x = number(*answer, "to_x"sv).value_or(-1);
+        auto to_y = number(*answer, "to_y"sv).value_or(-1);
+        auto is_usable = element.type != "drag"sv || (to_x >= 0 && to_x < maximum_viewport_dimension && to_y >= 0 && to_y < maximum_viewport_dimension);
+        if (auto click = prepared_click(page, *answer, Web::UniqueNodeID { static_cast<i64>(*node) }); is_usable && click.has_value()) {
             element.loads_before = m_loads_begun;
             element.requests_before = m_network_request_count;
-            element.guards.clear();
-            click_guarded(click->position, [&](Vector<u64> event_ids) {
-                for (auto& guard : click->guards) {
-                    guard.page->async_hints_guard_click(element.click, guard.element, guard.frame, guard.root, event_ids);
-                    element.guards.append(guard.page);
-                }
-            });
-            // NB: A dialog can hold the click up.
-            element.retry->start(element_retry_interval);
+            if (element.type == "wheel"sv) {
+                turn_wheel(*id, page, click->position);
+                return;
+            }
+            if (element.type == "drag"sv) {
+                Gfx::IntPoint way { static_cast<int>(to_x) - integer(*answer, "x"sv), static_cast<int>(to_y) - integer(*answer, "y"sv) };
+                element.drag = ElementRequest::Drag { click->position + way };
+            }
+            element.prepared = click.release_value();
+            press_on_element(element);
             return;
         }
     }
@@ -3505,14 +3767,19 @@ void ZweipunktWebView::element_request_timed_out(u64 id)
             if (guarding->is_open())
                 guarding->async_hints_cancel_click(element.click);
         }
-        error = element.type == "click"sv
-            ? wire_formatted("the click was not over within {} ms", milliseconds)
-            : wire_formatted("the dialog was closed, but the click that it held up was not over within {} ms", milliseconds);
+        if (element.clicks_made != 0)
+            error = wire_formatted("{} of {} clicks were made, but the next was not over within {} ms", element.clicks_made, element.pointer.clicks, milliseconds);
+        else if (element.type.is_one_of("click"sv, "drag"sv))
+            error = wire_formatted("the {} was not over within {} ms", element.type, milliseconds);
+        else
+            error = wire_formatted("the dialog was closed, but the click that it held up was not over within {} ms", milliseconds);
     } else if (element.input != 0) {
-        if (element.type.is_one_of("press"sv, "fill"sv))
+        if (element.type.is_one_of("press"sv, "fill"sv, "drag"sv, "wheel"sv))
             error = wire_formatted("{}, but the page was not done with it after {} ms", what_was_done(element), milliseconds);
         else
             error = wire_formatted("the dialog was closed, but the page was not done with the key that it held up after {} ms", milliseconds);
+    } else if (element.awaits_scrolling) {
+        error = wire_formatted("{}, but the page still scrolls after {} ms", what_was_done(element), milliseconds);
     } else if (element.awaits_tasks) {
         error = wire_formatted("the page was not done with the answer after {} ms", milliseconds);
     } else if (auto download = download_under_way(element); download.has_value()) {
@@ -3536,6 +3803,9 @@ void ZweipunktWebView::finish_element_request(u64 id, Optional<String> error, Op
         return;
     element->timeout->stop();
     element->retry->stop();
+    cancel_drag(*element);
+    if (needs_rendering(*element) || element->type == "dialog_closed"sv)
+        update_visibility();
     if (error.has_value()) {
         send_error(*error, move(element->request));
         return;
@@ -3587,8 +3857,10 @@ void ZweipunktWebView::fail_element_requests(StringView text)
     for (auto& [id, element] : requests) {
         element.timeout->stop();
         element.retry->stop();
+        cancel_drag(element);
         send_error(text, move(element.request));
     }
+    update_visibility();
 }
 
 static constexpr Array request_type_names = { "dialog"sv, "select"sv, "file_picker"sv, "color_picker"sv, "date_picker"sv, "permission"sv, "external_url"sv };
@@ -3835,6 +4107,9 @@ void ZweipunktWebView::handle_dialog_closed(JsonObject const& object)
         element.settles_again = true;
         element.input = held_up->input;
         element.input_page = held_up->input_page;
+        element.awaits_scrolling = held_up->awaits_scrolling;
+        if (element.awaits_scrolling)
+            update_visibility();
         if (held_up->click != 0 && !held_up->click_reported && held_up->page && held_up->page->is_open()) {
             element.click = held_up->click;
             element.asked = held_up->page;
