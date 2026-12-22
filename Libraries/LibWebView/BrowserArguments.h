@@ -30,6 +30,7 @@ struct WEBVIEW_API BrowserArguments {
     bool zweipunkt_background { false };
     Optional<StringView> zweipunkt_log_path;
     Optional<size_t> zweipunkt_maximum_views;
+    bool zweipunkt_control_cookies { false };
     Optional<u32> screenshot_delay;
     Optional<StringView> screenshot_path;
     bool new_window { false };

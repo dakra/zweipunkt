@@ -405,6 +405,8 @@ private:
 
     void set_viewport(JsonObject const&);
     void set_media_features(JsonObject const&);
+    void request_cookies(JsonObject const&);
+    void set_cookies(JsonObject const&);
     void handle_mouse(JsonObject const&);
     void handle_key(JsonObject const&);
     void handle_history(JsonObject const&);
