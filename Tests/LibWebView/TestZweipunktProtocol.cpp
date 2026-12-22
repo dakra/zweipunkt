@@ -563,6 +563,29 @@ TEST_CASE(viewports_are_brought_within_limits)
     EXPECT_EQ(MUST(parse("{\"dpr\":0.25}"sv)).device_pixel_ratio, 0.25);
 }
 
+TEST_CASE(media_features_are_set_left_and_unset)
+{
+    auto parse = [](StringView json, WebView::PreferenceOverrides fallback = {}) { return media_features_from(MUST(JsonValue::from_string(json)).as_object(), fallback); };
+    auto written = [](WebView::PreferenceOverrides const& overrides) {
+        JsonObject object;
+        add_media_features(object, overrides);
+        return object.serialized();
+    };
+
+    auto dark = MUST(parse("{\"color_scheme\":\"dark\"}"sv));
+    EXPECT_EQ(written(dark), "{\"color_scheme\":\"dark\",\"contrast\":null,\"reduced_motion\":null}"sv);
+    auto all = MUST(parse("{\"contrast\":\"less\",\"reduced_motion\":\"reduce\"}"sv, dark));
+    EXPECT_EQ(written(all), "{\"color_scheme\":\"dark\",\"contrast\":\"less\",\"reduced_motion\":\"reduce\"}"sv);
+    auto fewer = MUST(parse("{\"color_scheme\":null,\"contrast\":\"no-preference\"}"sv, all));
+    EXPECT_EQ(written(fewer), "{\"color_scheme\":null,\"contrast\":\"no-preference\",\"reduced_motion\":\"reduce\"}"sv);
+
+    EXPECT(parse("{}"sv, all).is_error());
+    EXPECT(parse("{\"color_scheme\":\"no-preference\"}"sv).is_error());
+    EXPECT(parse("{\"contrast\":\"high\"}"sv).is_error());
+    EXPECT(parse("{\"reduced_motion\":true}"sv).is_error());
+    EXPECT(parse("{\"color_scheme\":\"dark\",\"reduced_motion\":\"\"}"sv).is_error());
+}
+
 TEST_CASE(viewports_share_an_area)
 {
     auto parse = [](StringView json, i64 area_left) {
