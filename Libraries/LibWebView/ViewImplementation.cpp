@@ -215,6 +215,9 @@ ViewImplementation::~ViewImplementation()
     m_authentication_requests.clear();
     m_shown_authentication_request.clear();
     m_page_cover_hold_of_the_shown_authentication_request = nullptr;
+    // NB: A navigation that ends with the traversable can hold the cover until then.
+    if (auto hold = m_page_cover_hold.strong_ref())
+        hold->disarm();
     // Closing the page ends its WebAuthn ceremonies, which must not reach for a prompt of the frontend either.
     on_request_passkey_choice = nullptr;
     on_request_security_key_prompt = nullptr;
