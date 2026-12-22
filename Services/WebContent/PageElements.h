@@ -67,7 +67,16 @@ GC::Ptr<Web::DOM::Element> cover_of_page(Web::Page&);
 // the others as "hidden", by their navigables. "show_frame" scrolls the frame of this process that holds the navigable
 // into view, with the frames around it, tells where it is, and answers "done".
 // The process answers "settled" itself, once the tasks that were queued when it was asked have run.
-JsonValue act(Web::Page&, StringView action, Utf16String const& selector, Optional<u64> ref, Utf16String const& text, Optional<Web::HTML::CrossProcessId> frame, ReadonlySpan<Web::HTML::CrossProcessId> hidden_frames, u64 first_new_ref);
+// The pointer is for a "click", a "hover", a "drag" and a "wheel": an object with the "x" and the "y" of the place in the
+// element that the pointer goes to, a pixel of the element's screenshot, or without them for any point where a mouse event
+// hits the element. A place that is not in the screenshot answers "outside" with its "width" and "height". A "wheel"
+// answers as a "click" does. So does a "drag", with the point that the button is released at as "to_x" and "to_y" too. The
+// "to" of its pointer names the element of that point by a "selector" or a "ref", which is looked up in the document of the
+// first element and its shadow trees, with the "x" and "y" of a place in it. What is in the way of that element is answered
+// as "obstacle" of the status "to", and "apart" is the answer for two points that no scrolling brings into view together.
+// "scrolls" answers "scrolling" while something that a user scrolls in the documents of this process moves, and else
+// "done".
+JsonValue act(Web::Page&, StringView action, Utf16String const& selector, Optional<u64> ref, Utf16String const& text, JsonValue const& pointer, Optional<Web::HTML::CrossProcessId> frame, ReadonlySpan<Web::HTML::CrossProcessId> hidden_frames, u64 first_new_ref);
 
 // Names the Compositor the frame of the screenshot that the UI process asked it for: where the boxes of the element are
 // in the local root that its document is in, once the frames of this process around the element show it. That is for

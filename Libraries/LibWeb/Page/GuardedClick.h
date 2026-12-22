@@ -34,12 +34,14 @@ struct GuardedClick {
     Variant<UniqueNodeID, HTML::CrossProcessId> target { UniqueNodeID { 0 } };
     // The local root the events come to in this process, or none for the page's traversable.
     Optional<HTML::CrossProcessId> root;
-    // The pointer move, the press and the release, in that order.
+    // The pointer move, the press and the release, in that order. A click without its release is the press of a drag,
+    // which cancel_guarded_click() cancels until a release comes. The release alone is that of a drag, on its way to the
+    // frame that the drag ends in.
     Vector<u64> event_ids;
     // The click ends then, also when its events wait for a script to be done.
     MonotonicTime expiry;
-    // Called once: with false when the click ended without its release. For a click whose target is an element, with
-    // true once the page has had the release and the tasks queued until then, such as the navigation of a form the click
+    // Called once: with false when the click ended without its last event. For a click whose target is an element, with
+    // true once the page has had that event and the tasks queued until then, such as the navigation of a form the click
     // submits, have run.
     Function<void(bool clicked)> on_finish;
 };
@@ -59,8 +61,11 @@ enum class GuardedClickDecision : u8 {
     DropAndCancelPress,
 };
 
-// For the release of a click that reached its element, after_dispatch is what to call once the page has had the event.
+// For the last event of a click that reached its element, after_dispatch is what to call once the page has had it.
 GuardedClickDecision decide_guarded_click(Page&, HTML::LocalNavigable& root, Optional<HTML::CrossProcessId> const& root_id, MouseEvent const&, Function<void()>& after_dispatch);
+
+// Whether the page has the press of a guarded click whose release is to come.
+bool has_guarded_press(PageId);
 
 // What a mouse event at the position would hit, starting from the local root's document and going into the documents of
 // same-process frames, as event dispatch does. Over a frame another process hosts, that is the frame's container.
@@ -69,5 +74,13 @@ WEB_API GC::Ptr<DOM::Node> node_hit_from_local_root(HTML::LocalNavigable& root, 
 WEB_API bool is_in_flat_tree_of(DOM::Node const& element, DOM::Node const&);
 // Scrolls a text into the middle of the view if it is out of it, as DOM::scroll_element_into_view() does an element.
 WEB_API void scroll_text_into_view(DOM::Text&);
+enum class ScrollPartIntoView : u8 {
+    // Into the middle of the view, if it is out of it.
+    ToTheMiddle,
+    // As little as brings it into the view.
+    ToTheNearestEdge,
+};
+// Scrolls a part of an element, which is in the viewport of its document, into view.
+WEB_API void scroll_part_into_view(DOM::Element&, CSSPixelRect const& part, ScrollPartIntoView);
 
 }

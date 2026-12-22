@@ -71,6 +71,8 @@ struct MouseInput {
     bool page_enables_middle_button_scroll { false };
     bool page_enables_primary_paste { false };
     bool page_shows_caret_hit_test_overlay { false };
+    // Whether the press of a click of the browser's own goes on, see Page/GuardedClick.h.
+    bool page_has_guarded_press { false };
 };
 
 // The input of the wheel of the mouse, or of a pinch of a touchpad.

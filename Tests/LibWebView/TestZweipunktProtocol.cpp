@@ -926,6 +926,69 @@ TEST_CASE(press_requests_have_a_key)
     EXPECT(element_request_of("history"sv, R"({"delta":-1,"timeout":"soon"})"sv).is_error());
 }
 
+TEST_CASE(pointer_requests_have_a_place_and_a_button)
+{
+    auto click = MUST(element_request_of("click"sv, R"({"selector":"a"})"sv));
+    EXPECT(!click.pointer.place.has_value());
+    EXPECT(click.pointer.button == MouseButton::Primary);
+    EXPECT_EQ(click.pointer.clicks, 1);
+    EXPECT(click.modifiers == KeyModifier::Mod_None);
+
+    click = MUST(element_request_of("click"sv, R"({"ref":"e7","x":0,"y":80,"button":"right","clicks":3,"modifiers":3})"sv));
+    EXPECT_EQ(click.pointer.place, Gfx::IntPoint(0, 80));
+    EXPECT(click.pointer.button == MouseButton::Secondary);
+    EXPECT_EQ(click.pointer.clicks, 3);
+    EXPECT(click.modifiers == (KeyModifier::Mod_Shift | KeyModifier::Mod_Ctrl));
+    EXPECT(MUST(element_request_of("click"sv, R"({"ref":"e7","button":"middle"})"sv)).pointer.button == MouseButton::Middle);
+    EXPECT_EQ(MUST(element_request_of("click"sv, R"({"ref":"e7","x":1e18,"y":2.0})"sv)).pointer.place, Gfx::IntPoint(NumericLimits<int>::max(), 2));
+    EXPECT_EQ(MUST(element_request_of("hover"sv, R"({"ref":"e7","x":1,"y":2})"sv)).pointer.place, Gfx::IntPoint(1, 2));
+
+    for (auto fields : { R"("x":1)"sv, R"("y":1)"sv, R"("x":-1,"y":1)"sv, R"("x":1.5,"y":1)"sv, R"("x":"1","y":1)"sv, R"("x":null,"y":1)"sv })
+        for (auto type : { "click"sv, "hover"sv, "wheel"sv, "drag"sv })
+            EXPECT(element_request_of(type, ByteString::formatted(R"({{"ref":"e7","dy":1,"to":{{"ref":"e8"}},{}}})", fields)).is_error());
+    for (auto fields : { R"("button":"back")"sv, R"("button":"Left")"sv, R"("button":2)"sv, R"("button":null)"sv, R"("clicks":0)"sv, R"("clicks":4)"sv,
+             R"("clicks":1.5)"sv, R"("clicks":"2")"sv, R"("modifiers":-1)"sv, R"("modifiers":32)"sv, R"("modifiers":"ctrl")"sv })
+        EXPECT(element_request_of("click"sv, ByteString::formatted(R"({{"ref":"e7",{}}})", fields)).is_error());
+    // These are no fields of the others.
+    EXPECT(!element_request_of("wait_for"sv, R"({"ref":"e7","x":-1,"button":2})"sv).is_error());
+}
+
+TEST_CASE(drag_requests_have_an_element_to_end_on)
+{
+    auto drag = MUST(element_request_of("drag"sv, R"({"ref":"e4","x":10,"y":8,"to":{"selector":"#slider","x":150,"y":0},"modifiers":4})"sv));
+    EXPECT_EQ(drag.ref, 4u);
+    EXPECT_EQ(drag.pointer.place, Gfx::IntPoint(10, 8));
+    EXPECT_EQ(drag.pointer.to->selector, "#slider"_string);
+    EXPECT(!drag.pointer.to->ref.has_value());
+    EXPECT_EQ(drag.pointer.to->place, Gfx::IntPoint(150, 0));
+    EXPECT(drag.modifiers == KeyModifier::Mod_Alt);
+
+    drag = MUST(element_request_of("drag"sv, R"({"selector":"#card","to":{"ref":"e9"}})"sv));
+    EXPECT_EQ(drag.pointer.to->ref, 9u);
+    EXPECT(!drag.pointer.to->selector.has_value());
+    EXPECT(!drag.pointer.to->place.has_value());
+
+    for (auto to : { "null"sv, "\"e9\""sv, "{}"sv, R"({"x":1,"y":1})"sv, R"({"selector":"a","ref":"e9"})"sv, R"({"ref":9})"sv, R"({"ref":"9"})"sv,
+             R"({"selector":["a"]})"sv, R"({"ref":"e9","x":1})"sv, R"({"ref":"e9","x":1,"y":-1})"sv })
+        EXPECT(element_request_of("drag"sv, ByteString::formatted(R"({{"ref":"e4","to":{}}})", to)).is_error());
+    EXPECT(element_request_of("drag"sv, R"({"ref":"e4"})"sv).is_error());
+    EXPECT(element_request_of("drag"sv, R"({"to":{"ref":"e9"}})"sv).is_error());
+}
+
+TEST_CASE(wheel_requests_have_a_distance)
+{
+    auto wheel = MUST(element_request_of("wheel"sv, R"({"selector":"#map","dy":-240.5,"modifiers":2})"sv));
+    EXPECT_EQ(wheel.pointer.delta_x, 0.0);
+    EXPECT_EQ(wheel.pointer.delta_y, -240.5);
+    EXPECT(wheel.modifiers == KeyModifier::Mod_Ctrl);
+    EXPECT_EQ(MUST(element_request_of("wheel"sv, R"({"selector":"#map","dx":1000000,"dy":0})"sv)).pointer.delta_x, 1'000'000.0);
+
+    for (auto fields : { R"("dy":0)"sv, R"("dx":0,"dy":0)"sv, R"("dy":"80")"sv, R"("dx":null,"dy":80)"sv, R"("dy":1000001)"sv, R"("dy":1e999)"sv })
+        EXPECT(element_request_of("wheel"sv, ByteString::formatted(R"({{"selector":"#map",{}}})", fields)).is_error());
+    EXPECT(element_request_of("wheel"sv, R"({"selector":"#map"})"sv).is_error());
+    EXPECT(element_request_of("wheel"sv, R"({"dy":80})"sv).is_error());
+}
+
 TEST_CASE(snapshot_requests_have_a_part_of_the_outline)
 {
     auto whole = MUST(element_request_of("request_snapshot"sv, "{}"sv));

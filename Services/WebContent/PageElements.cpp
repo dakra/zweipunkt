@@ -230,10 +230,15 @@ static void place(Web::HTML::NavigableContainer& frame)
     frame.report_content_navigable_viewport_rect(read);
 }
 
+enum class WithFrames : u8 {
+    No,
+    Yes,
+};
+
 // Adds the trees of a document that a selector is looked up in, in the order in which they are searched: the document,
-// its shadow trees, and then those of the documents of its frames in this process. What is inside a form control is in
-// none of them.
-static void add_trees_of(Web::DOM::Document& document, Vector<GC::Root<Web::DOM::ParentNode>>& trees)
+// its shadow trees, and then, if asked to, those of the documents of its frames in this process. What is inside a form
+// control is in none of them.
+static void add_trees_of(Web::DOM::Document& document, Vector<GC::Root<Web::DOM::ParentNode>>& trees, WithFrames with_frames = WithFrames::Yes)
 {
     trees.append(GC::make_root<Web::DOM::ParentNode>(document));
     Vector<GC::Root<Web::DOM::Document>> documents_of_frames;
@@ -242,7 +247,7 @@ static void add_trees_of(Web::DOM::Document& document, Vector<GC::Root<Web::DOM:
             if (shadow_root->is_user_agent_internal())
                 return Web::TraversalDecision::SkipChildrenAndContinue;
             trees.append(GC::make_root<Web::DOM::ParentNode>(*shadow_root));
-        } else if (auto* container = as_if<Web::HTML::NavigableContainer>(node)) {
+        } else if (auto* container = as_if<Web::HTML::NavigableContainer>(node); container && with_frames == WithFrames::Yes) {
             auto* navigable = as_if<Web::HTML::LocalNavigable>(container->content_navigable().ptr());
             if (auto frame_document = navigable ? navigable->active_document() : nullptr)
                 documents_of_frames.append(GC::make_root(*frame_document));
@@ -251,6 +256,24 @@ static void add_trees_of(Web::DOM::Document& document, Vector<GC::Root<Web::DOM:
     });
     for (auto& frame_document : documents_of_frames)
         add_trees_of(*frame_document, trees);
+}
+
+// Finds the first element that the selector matches and that shows, in the trees before the first hidden one.
+static Found find_in(Vector<GC::Root<Web::DOM::ParentNode>> const& trees, size_t first_hidden_tree, Utf16String const& selector)
+{
+    auto has_a_match = false;
+    for (size_t place = 0; place < trees.size(); ++place) {
+        auto matches = Web::WebDriver::invoke_location_strategy(Web::WebDriver::LocationStrategy::CssSelector, *trees[place], selector.to_utf8());
+        if (matches.is_error())
+            return { nullptr, "bad_selector"sv };
+        has_a_match |= matches.value()->length() != 0;
+        for (u32 index = 0; place < first_hidden_tree && index < matches.value()->length(); ++index) {
+            auto* match = as_if<Web::DOM::Element>(const_cast<Web::DOM::Node&>(*matches.value()->item(index)));
+            if (match && shows(*match))
+                return { match };
+        }
+    }
+    return { nullptr, has_a_match ? "hidden"sv : "missing"sv };
 }
 
 Found find(Web::Page& page, Utf16String const& selector, Optional<u64> ref, ReadonlySpan<Web::HTML::CrossProcessId> hidden_frames)
@@ -271,7 +294,6 @@ Found find(Web::Page& page, Utf16String const& selector, Optional<u64> ref, Read
 
     // NB: What is in a frame that does not show matches, and does not show.
     Vector<GC::Root<Web::DOM::ParentNode>> trees;
-    Optional<size_t> first_hidden_tree;
     auto add_trees_of_roots = [&](bool hidden) {
         for (auto& root : PageHints::local_roots(page)) {
             auto document = root->active_document();
@@ -280,22 +302,9 @@ Found find(Web::Page& page, Utf16String const& selector, Optional<u64> ref, Read
         }
     };
     add_trees_of_roots(false);
-    first_hidden_tree = trees.size();
+    auto first_hidden_tree = trees.size();
     add_trees_of_roots(true);
-
-    auto has_a_match = false;
-    for (size_t place = 0; place < trees.size(); ++place) {
-        auto matches = Web::WebDriver::invoke_location_strategy(Web::WebDriver::LocationStrategy::CssSelector, *trees[place], selector.to_utf8());
-        if (matches.is_error())
-            return { nullptr, "bad_selector"sv };
-        has_a_match |= matches.value()->length() != 0;
-        for (u32 index = 0; place < *first_hidden_tree && index < matches.value()->length(); ++index) {
-            auto* match = as_if<Web::DOM::Element>(const_cast<Web::DOM::Node&>(*matches.value()->item(index)));
-            if (match && shows(*match))
-                return { match };
-        }
-    }
-    return { nullptr, has_a_match ? "hidden"sv : "missing"sv };
+    return find_in(trees, first_hidden_tree, selector);
 }
 
 u64 next_ref(Web::Page& page, u64 first_new_ref)
@@ -544,8 +553,194 @@ GC::Ptr<Web::DOM::Element> cover_of_page(Web::Page& page)
     return cover;
 }
 
-JsonValue act(Web::Page& page, StringView action, Utf16String const& selector, Optional<u64> ref, Utf16String const& text, Optional<Web::HTML::CrossProcessId> frame, ReadonlySpan<Web::HTML::CrossProcessId> hidden_frames, u64 first_new_ref)
+// An element that the pointer goes to, and the place in it, if the UI process names one: a pixel of its screenshot.
+struct PointerTarget {
+    GC::Ref<Web::DOM::Element> element;
+    Optional<Gfx::IntPoint> place {};
+};
+
+static Optional<Gfx::IntPoint> place_in(JsonObject const& pointer)
 {
+    auto x = pointer.get_i32("x"sv);
+    auto y = pointer.get_i32("y"sv);
+    if (!x.has_value() || !y.has_value())
+        return {};
+    return Gfx::IntPoint { *x, *y };
+}
+
+// What the screenshot of an element shows, in the device pixels of the viewport of its local root.
+static Optional<Gfx::IntRect> picture_of(Web::Page& page, Web::DOM::Element& element)
+{
+    auto found = PageHints::rect_in_local_root(element);
+    if (!found.has_value())
+        return {};
+    auto picture = page.enclosing_device_rect(found->rect).to_type<int>();
+    picture.set_width(min(picture.width(), Web::maximum_screenshot_dimension));
+    picture.set_height(min(picture.height(), Web::maximum_screenshot_dimension));
+    return picture;
+}
+
+static Optional<Web::DevicePixelPoint> position_of_place(Web::Page& page, PointerTarget const& target)
+{
+    auto picture = picture_of(page, target.element);
+    if (!picture.has_value())
+        return {};
+    return picture->location().translated(*target.place).to_type<Web::DevicePixels>();
+}
+
+// Where a mouse event hits the element, at its place if it has one, in the device pixels of the viewport of its local
+// root.
+static Optional<Web::DevicePixelPoint> position_of(Web::Page& page, PointerTarget const& target)
+{
+    if (!target.place.has_value())
+        return PageHints::hit_point_in_local_root(page, target.element).map([&](auto const& point) { return page.css_to_device_point(point.point); });
+    auto position = position_of_place(page, target);
+    auto hit = position.has_value() ? PageHints::node_hit_at(page, target.element, *position) : nullptr;
+    if (!hit || !Web::is_in_flat_tree_of(target.element, *hit))
+        return {};
+    return position;
+}
+
+// Scrolls the place of an element into view, or the whole of it when it has none, and so does it in the document of each
+// frame of this process that the element is in.
+static void scroll_into_view(Web::Page& page, PointerTarget const& target, Web::ScrollPartIntoView scroll)
+{
+    if (!target.place.has_value() && scroll == Web::ScrollPartIntoView::ToTheMiddle) {
+        scroll_into_view(target.element);
+        return;
+    }
+    for (GC::Ptr<Web::DOM::Element> scrolled = target.element; scrolled; scrolled = frame_around(*scrolled)) {
+        // NB: The scroll of one document moves the documents of the frames in it.
+        auto offset = PageHints::offset_in_local_root(scrolled->document());
+        if (!offset.has_value())
+            return;
+        Optional<Web::CSSPixelRect> part;
+        if (!target.place.has_value())
+            part = PageHints::rect_in_local_root(target.element).map([](auto const& found) { return found.rect; });
+        else if (auto position = position_of_place(page, target); position.has_value())
+            part = page.device_to_css_rect({ *position, { 1, 1 } });
+        if (!part.has_value())
+            return;
+        Web::scroll_part_into_view(*scrolled, part->translated(-*offset), scroll);
+    }
+}
+
+static JsonObject covered(Web::Page& page, PointerTarget const& target, u64 first_new_ref)
+{
+    // NB: The frame that the local root is in may be out of the view of the document around it, which another process
+    //     hosts, or that process may not have told where the frame is.
+    auto covered = answer("covered"sv);
+    if (auto navigable = target.element->document().navigable())
+        covered.set("navigable"sv, PageHints::name_of_root(page, navigable->local_root()));
+    GC::Ptr<Web::DOM::Node> hit;
+    if (!target.place.has_value())
+        hit = PageHints::node_hit_at_middle_of(page, target.element);
+    else if (auto position = position_of_place(page, target); position.has_value())
+        hit = PageHints::node_hit_at(page, target.element, *position);
+    if (auto cover = hit ? cover_over(target.element, *hit) : nullptr)
+        covered.set("by"sv, PageOutline::name_of(page, *cover, first_new_ref));
+    covered.set("next_ref"sv, next_ref(page, first_new_ref));
+    return covered;
+}
+
+// What is in the way of the element that a drag ends on.
+static JsonObject in_the_way_of_second(JsonObject obstacle)
+{
+    obstacle.set("obstacle"sv, obstacle.get_string("status"sv).copy().release_value());
+    obstacle.set("status"sv, "to"sv);
+    return obstacle;
+}
+
+// Finds the element that a drag ends on, in the document of the one that it begins on and its shadow trees.
+static Found find_second(Web::Page& page, Web::DOM::Element& first, JsonObject const& to, ReadonlySpan<Web::HTML::CrossProcessId> hidden_frames)
+{
+    if (auto ref = to.get_u64("ref"sv); ref.has_value()) {
+        auto found = find(page, {}, ref, hidden_frames);
+        if (found.element && &found.element->document() != &first.document())
+            return { nullptr, "stale"sv };
+        return found;
+    }
+    Vector<GC::Root<Web::DOM::ParentNode>> trees;
+    add_trees_of(first.document(), trees, WithFrames::No);
+    return find_in(trees, trees.size(), Utf16String::from_utf8(to.get_string("selector"sv).value_or({})));
+}
+
+static Optional<JsonObject> outside(Web::Page& page, PointerTarget const& target)
+{
+    auto picture = target.place.has_value() ? picture_of(page, target.element) : Optional<Gfx::IntRect> {};
+    if (!picture.has_value() || Gfx::IntRect { {}, picture->size() }.contains(*target.place))
+        return {};
+    auto outside = answer("outside"sv);
+    outside.set("width"sv, picture->width());
+    outside.set("height"sv, picture->height());
+    return outside;
+}
+
+static JsonObject answer_with_position(Web::Page& page, Web::DOM::Element& element, Web::DevicePixelPoint position)
+{
+    auto click = answer("click"sv);
+    click.set("node"sv, element.unique_id().value());
+    if (auto navigable = element.document().navigable())
+        click.set("navigable"sv, PageHints::name_of_root(page, navigable->local_root()));
+    click.set("x"sv, position.x().value());
+    click.set("y"sv, position.y().value());
+    return click;
+}
+
+static JsonValue find_way_of_drag(Web::Page& page, PointerTarget const& from, PointerTarget const& to, u64 first_new_ref)
+{
+    if (auto from_outside = outside(page, from); from_outside.has_value())
+        return from_outside.release_value();
+    if (auto to_outside = outside(page, to); to_outside.has_value())
+        return in_the_way_of_second(to_outside.release_value());
+
+    auto way = [&]() -> Optional<JsonObject> {
+        auto start = position_of(page, from);
+        auto end = position_of(page, to);
+        if (!start.has_value() || !end.has_value())
+            return {};
+        auto answer = answer_with_position(page, from.element, *start);
+        answer.set("to_x"sv, end->x().value());
+        answer.set("to_y"sv, end->y().value());
+        return answer;
+    };
+    if (auto found = way(); found.has_value())
+        return found.release_value();
+    scroll_into_view(page, from, Web::ScrollPartIntoView::ToTheMiddle);
+    if (auto found = way(); found.has_value())
+        return found.release_value();
+    auto can_begin = position_of(page, from).has_value();
+    scroll_into_view(page, to, Web::ScrollPartIntoView::ToTheNearestEdge);
+    if (auto found = way(); found.has_value())
+        return found.release_value();
+    if (!can_begin) {
+        scroll_into_view(page, from, Web::ScrollPartIntoView::ToTheMiddle);
+        return covered(page, from, first_new_ref);
+    }
+    if (!position_of(page, to).has_value())
+        return in_the_way_of_second(covered(page, to, first_new_ref));
+    return answer("apart"sv);
+}
+
+// Whether something in the documents of this process still moves of what a user scrolled.
+static bool scrolls(Web::Page& page)
+{
+    using Web::HTML::ScrollingWork;
+    for (auto& root : PageHints::local_roots(page)) {
+        for (auto& navigable : root->hosted_inclusive_descendant_navigables()) {
+            if (navigable->has_scrolling_work(ScrollingWork::RunsScrollsForRenderingUpdate)
+                || navigable->has_scrolling_work(ScrollingWork::HasUserScrollGesture)
+                || navigable->has_scrolling_work(ScrollingWork::HasUserScrollInFlight))
+                return true;
+        }
+    }
+    return false;
+}
+
+JsonValue act(Web::Page& page, StringView action, Utf16String const& selector, Optional<u64> ref, Utf16String const& text, JsonValue const& pointer, Optional<Web::HTML::CrossProcessId> frame, ReadonlySpan<Web::HTML::CrossProcessId> hidden_frames, u64 first_new_ref)
+{
+    if (action == "scrolls"sv)
+        return answer(scrolls(page) ? "scrolling"sv : "done"sv);
     // A key that goes where the focus is needs a page that takes it.
     if (action == "ready"sv) {
         StringView obstacle;
@@ -598,9 +793,8 @@ JsonValue act(Web::Page& page, StringView action, Utf16String const& selector, O
         }
         return found;
     }
-    // NB: The pointer can be over an element that is disabled.
-    auto is_hover = action == "hover"sv;
-    if (!is_hover && element->is_actually_disabled())
+    // NB: The pointer can be over an element that is disabled, and what is around that scrolls.
+    if (!action.is_one_of("hover"sv, "wheel"sv) && element->is_actually_disabled())
         return answer("disabled"sv);
     if (action.is_one_of("fill"sv, "type"sv))
         return fill(page, *element, text, action == "type"sv ? TypedByKeys::Yes : TypedByKeys::No);
@@ -608,39 +802,39 @@ JsonValue act(Web::Page& page, StringView action, Utf16String const& selector, O
         focus(*element);
         return answer(has_focus(page, *element) ? "done"sv : "unfocused"sv);
     }
-    if (action != "click"sv && !is_hover)
+    if (!action.is_one_of("click"sv, "hover"sv, "drag"sv, "wheel"sv))
         return {};
 
-    auto point = PageHints::hit_point_in_local_root(page, *element);
-    if (!point.has_value()) {
-        scroll_into_view(*element);
-        point = PageHints::hit_point_in_local_root(page, *element);
+    auto const no_pointer = JsonObject {};
+    auto const& place_of_pointer = pointer.is_object() ? pointer.as_object() : no_pointer;
+    PointerTarget target { *element, place_in(place_of_pointer) };
+    if (action == "drag"sv) {
+        auto to = place_of_pointer.get_object("to"sv);
+        if (!to.has_value())
+            return {};
+        auto second = find_second(page, *element, *to, hidden_frames);
+        if (!second.element)
+            return in_the_way_of_second(answer(second.obstacle));
+        return find_way_of_drag(page, target, { *second.element, place_in(*to) }, first_new_ref);
     }
-    if (!point.has_value()) {
-        // NB: The frame that the local root is in may be out of the view of the document around it, which another
-        //     process hosts, or that process may not have told where the frame is.
-        auto covered = answer("covered"sv);
-        if (auto navigable = element->document().navigable())
-            covered.set("navigable"sv, PageHints::name_of_root(page, navigable->local_root()));
-        auto hit = PageHints::node_hit_at_middle_of(page, *element);
-        if (auto cover = hit ? cover_over(*element, *hit) : nullptr)
-            covered.set("by"sv, PageOutline::name_of(page, *cover, first_new_ref));
-        covered.set("next_ref"sv, next_ref(page, first_new_ref));
-        return covered;
+
+    if (auto place_is_outside = outside(page, target); place_is_outside.has_value())
+        return place_is_outside.release_value();
+    auto position = position_of(page, target);
+    if (!position.has_value()) {
+        scroll_into_view(page, target, Web::ScrollPartIntoView::ToTheMiddle);
+        position = position_of(page, target);
     }
-    auto position = page.css_to_device_point(point->point);
-    if (is_hover) {
+    if (!position.has_value())
+        return covered(page, target, first_new_ref);
+    if (action == "hover"sv) {
         // NB: A move that the UI process sends waits for the next rendering update, which a page that is not shown
         //     does not get.
-        page.handle_mousemove(point->root, position, position, 0, 0, nullptr);
+        if (auto navigable = element->document().navigable())
+            page.handle_mousemove(navigable->local_root(), *position, *position, 0, 0, nullptr);
         return answer("done"sv);
     }
-    auto click = answer("click"sv);
-    click.set("node"sv, element->unique_id().value());
-    click.set("navigable"sv, PageHints::name_of_root(page, point->root));
-    click.set("x"sv, position.x().value());
-    click.set("y"sv, position.y().value());
-    return click;
+    return answer_with_position(page, *element, *position);
 }
 
 bool take_screenshot(Web::Page& page, Compositing::ScreenshotRequestId request, Web::UniqueNodeID node)
