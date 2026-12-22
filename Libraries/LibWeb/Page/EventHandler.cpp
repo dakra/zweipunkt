@@ -895,6 +895,12 @@ void EventHandler::end_primary_press(Badge<Page>)
     release_mouse(MouseRelease::PrimaryButtonReleasedElsewhere);
 }
 
+void EventHandler::stop_auto_scroll(Badge<Page>)
+{
+    if (m_navigable->has_scrolling_work(HTML::ScrollingWork::HasAutoScroll))
+        HTML::web_navigable_scrolling_tear_down(m_navigable->scrolling(), HTML::ScrollingTeardown::AutoScroll);
+}
+
 void EventHandler::reset_mouse_input_tracking(Badge<Page>)
 {
     release_mouse(MouseRelease::PressEndedElsewhere);
