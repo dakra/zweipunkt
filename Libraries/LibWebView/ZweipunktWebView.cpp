@@ -1026,8 +1026,7 @@ void ZweipunktWebView::client_went_away()
     m_frame_in_flight = false;
     m_frame_needs_full = true;
     m_remaining_bands.clear();
-    m_shared_frame_buffer = nullptr;
-    m_retired_shared_frame_buffer = nullptr;
+    release_shared_memory();
     m_held_mouse_buttons = MouseButton::None;
     update_visibility();
     // The next client is asked for the credentials, but not for the view of a program, which it does not show yet.
@@ -1081,9 +1080,18 @@ void ZweipunktWebView::release_hidden_frame_buffers()
 {
     if (is_visible_to_client() || m_frame_in_flight)
         return;
+    release_shared_memory();
+    m_frame_encoder.release_scratch();
+}
+
+void ZweipunktWebView::release_shared_memory()
+{
     m_shared_frame_buffer = nullptr;
     m_retired_shared_frame_buffer = nullptr;
-    m_frame_encoder.release_scratch();
+    m_frame_ring = nullptr;
+    m_cannot_make_frame_ring = false;
+    m_cannot_share_frames = false;
+    m_unannounced_damage.clear();
 }
 
 void ZweipunktWebView::update_mute_state()
@@ -1096,8 +1104,7 @@ void ZweipunktWebView::update_mute_state()
 
 void ZweipunktWebView::client_stopped_using_shared_memory()
 {
-    m_shared_frame_buffer = nullptr;
-    m_retired_shared_frame_buffer = nullptr;
+    release_shared_memory();
     m_frame_needs_full = true;
     schedule_frame_flush();
 }
@@ -1121,8 +1128,7 @@ void ZweipunktWebView::client_changed()
 
 void ZweipunktWebView::client_cannot_use_shared_memory()
 {
-    m_shared_frame_buffer = nullptr;
-    m_retired_shared_frame_buffer = nullptr;
+    release_shared_memory();
     m_frame_in_flight = false;
     m_frame_needs_full = true;
     schedule_frame_flush();
@@ -1149,10 +1155,11 @@ void ZweipunktWebView::schedule_frame_flush()
 
 void ZweipunktWebView::flush_frame()
 {
-    // The client has one frame record at a time. What changes meanwhile is sent once it has acknowledged that. A view the
-    // client has hidden sends nothing.
-    auto has_frame_to_send = m_frame_needs_full || m_remaining_bands.has_value() || m_pending_damage.has_value();
-    if (!is_visible_to_client() || m_frame_in_flight || !has_frame_to_send) {
+    // The client has one frame record at a time. What changes meanwhile is sent once it has acknowledged that, or shows
+    // in its ring without a record. A view the client has hidden sends nothing.
+    auto uses_ring = m_server.client_uses_frame_rings() && !m_cannot_make_frame_ring;
+    auto has_frame_to_send = m_frame_needs_full || m_remaining_bands.has_value() || m_pending_damage.has_value() || m_unannounced_damage.has_value();
+    if (!is_visible_to_client() || (m_frame_in_flight && !uses_ring) || !has_frame_to_send) {
         m_server.stop_waiting_for_frame_turn(*this);
         return;
     }
@@ -1165,6 +1172,21 @@ void ZweipunktWebView::flush_frame()
         return;
     }
 
+    // NB: A backing store can be larger than the frame presented in it.
+    Gfx::IntSize frame_size { min(frame->size.width(), bitmap->width()), min(frame->size.height(), bitmap->height()) };
+    if (uses_ring) {
+        // NB: These records are too small to come in bands, so no view waits for its turn.
+        if (auto result = publish_frame(*bitmap, frame_size, frame->device_pixel_ratio); result.is_error()) {
+            // The frames come one by one instead.
+            dbgln("zweipunkt: view {}: cannot share a ring of frames in memory: {}", m_id, result.error());
+            release_shared_memory();
+            m_cannot_make_frame_ring = true;
+            m_frame_needs_full = true;
+            schedule_frame_flush();
+        }
+        return;
+    }
+
     // NB: The views share the connection; this one may have to wait for its turn, and is told when it has it.
     if (!m_server.begin_frame_turn(*this))
         return;
@@ -1172,8 +1194,6 @@ void ZweipunktWebView::flush_frame()
         m_server.end_frame_turn(*this, m_remaining_bands.has_value());
     };
 
-    // NB: A backing store can be larger than the frame presented in it.
-    Gfx::IntSize frame_size { min(frame->size.width(), bitmap->width()), min(frame->size.height(), bitmap->height()) };
     if (auto result = send_frame(*bitmap, frame_size, frame->device_pixel_ratio); result.is_error()) {
         // What the frame would have shown is sent with the next one, whole.
         dbgln("zweipunkt: view {}: cannot send a frame: {}", m_id, result.error());
@@ -1207,6 +1227,94 @@ ErrorOr<bool> ZweipunktWebView::write_frame_to_shared_memory(Gfx::Bitmap const& 
     auto offset = rect.y() * row_stride + static_cast<size_t>(rect.x()) * 4;
     ZweipunktFrameEncoder::copy_pixels(bitmap, rect, m_shared_frame_buffer->bytes().slice(offset), row_stride);
     return announced_new_segment;
+}
+
+ErrorOr<void> ZweipunktWebView::make_frame_ring(Gfx::IntSize frame_size)
+{
+    auto ring = TRY(ZweipunktFrameRing::create(frame_size));
+    if (m_frame_ring)
+        m_retired_shared_frame_buffer = m_frame_ring->take_buffer();
+    m_frame_ring = move(ring);
+
+    JsonObject layout;
+    layout.set("slots"sv, ZweipunktFrameRing::slot_count);
+    layout.set("offset"sv, static_cast<u64>(m_frame_ring->offset()));
+    layout.set("slot_size"sv, static_cast<u64>(m_frame_ring->slot_size()));
+    layout.set("stride"sv, static_cast<u64>(m_frame_ring->row_stride()));
+    layout.set("width"sv, frame_size.width());
+    layout.set("height"sv, frame_size.height());
+    auto shm = message("shm"sv);
+    shm.set("name"sv, wire_text(m_frame_ring->buffer().name()));
+    shm.set("size"sv, static_cast<u64>(m_frame_ring->buffer().size()));
+    shm.set("ring"sv, move(layout));
+    send(shm);
+    return {};
+}
+
+ErrorOr<void> ZweipunktWebView::publish_frame(Gfx::Bitmap const& bitmap, Gfx::IntSize frame_size, double device_pixel_ratio)
+{
+    Gfx::IntRect frame_rect { {}, frame_size };
+    if (frame_rect.is_empty())
+        return {};
+
+    if (!m_frame_ring || m_frame_ring->frame_size() != frame_size) {
+        // NB: A segment has to last until the client has mapped it, which the acknowledgement of a frame in it tells.
+        if (m_frame_in_flight)
+            return {};
+        TRY(make_frame_ring(frame_size));
+        m_frame_needs_full = true;
+        m_unannounced_damage.clear();
+    }
+
+    if (m_frame_needs_full || m_pending_damage.has_value()) {
+        auto damage = m_frame_needs_full ? frame_rect : m_pending_damage->intersected(frame_rect);
+        if (!m_frame_ring->publish(bitmap, damage)) {
+            // The client is about to be done with the picture it showed before.
+            if (!m_publish_retry_timer) {
+                m_publish_retry_timer = Core::Timer::create_single_shot(AK::Duration::from_milliseconds(1), [this] {
+                    schedule_frame_flush();
+                });
+            }
+            m_publish_retry_timer->start();
+            return {};
+        }
+        m_frame_needs_full = false;
+        m_pending_damage.clear();
+        if (!damage.is_empty())
+            m_unannounced_damage = m_unannounced_damage.has_value() ? m_unannounced_damage->united(damage) : damage;
+    }
+
+    if (m_frame_in_flight || !m_unannounced_damage.has_value())
+        return {};
+    auto rect = m_unannounced_damage.release_value();
+    ByteBuffer record;
+    ZweipunktProtocol::begin_record(record, ZweipunktProtocol::RecordKind::Frame);
+    ZweipunktProtocol::append_frame_header(record, {
+                                                       .seq = m_frame_seq + 1,
+                                                       .view = m_id,
+                                                       .width = static_cast<u32>(frame_size.width()),
+                                                       .height = static_cast<u32>(frame_size.height()),
+                                                       .dpr = device_pixel_ratio,
+                                                       .damage_x = static_cast<u32>(rect.x()),
+                                                       .damage_y = static_cast<u32>(rect.y()),
+                                                       .damage_width = static_cast<u32>(rect.width()),
+                                                       .damage_height = static_cast<u32>(rect.height()),
+                                                       .encoding = ZweipunktProtocol::FrameEncoding::Ring,
+                                                       .flags = rect == frame_rect ? ZweipunktProtocol::frame_flag_full : u8 { 0 },
+                                                   });
+    auto serial = m_frame_ring->serial();
+    record.append(&serial, sizeof(serial));
+    TRY(ZweipunktProtocol::finish_record(record));
+    send_frame_record(move(record), frame_size);
+    return {};
+}
+
+void ZweipunktWebView::send_frame_record(ByteBuffer record, Gfx::IntSize frame_size)
+{
+    ++m_frame_seq;
+    m_frame_in_flight = true;
+    m_last_sent_frame_size = frame_size;
+    m_server.send_record(move(record));
 }
 
 ErrorOr<void> ZweipunktWebView::send_frame(Gfx::Bitmap const& bitmap, Gfx::IntSize frame_size, double device_pixel_ratio)
@@ -1243,10 +1351,11 @@ ErrorOr<void> ZweipunktWebView::send_frame(Gfx::Bitmap const& bitmap, Gfx::IntSi
 
     auto encoding_started = MonotonicTime::now();
     auto encoding = ZweipunktProtocol::FrameEncoding::Raw;
-    if (m_server.client_uses_shared_memory()) {
+    if (m_server.client_uses_shared_memory() && !m_cannot_share_frames) {
         auto announced_new_segment = write_frame_to_shared_memory(bitmap, frame_size, rect, (flags & ZweipunktProtocol::frame_flag_full) != 0);
         if (announced_new_segment.is_error()) {
             dbgln("zweipunkt: view {}: cannot share a frame in memory: {}", m_id, announced_new_segment.error());
+            m_cannot_share_frames = true;
         } else {
             encoding = ZweipunktProtocol::FrameEncoding::Shm;
             m_remaining_bands.clear();
@@ -1308,6 +1417,8 @@ ErrorOr<void> ZweipunktWebView::send_frame(Gfx::Bitmap const& bitmap, Gfx::IntSi
         record.append(&offset, sizeof(offset));
         break;
     }
+    case ZweipunktProtocol::FrameEncoding::Ring:
+        VERIFY_NOT_REACHED();
     }
     TRY(ZweipunktProtocol::finish_record(record));
 
@@ -1317,11 +1428,8 @@ ErrorOr<void> ZweipunktWebView::send_frame(Gfx::Bitmap const& bitmap, Gfx::IntSi
         dbgln("zweipunkt: view {}: whole frame {}x{}@{} as {}: {} bytes in {} ms", m_id, frame_size.width(), frame_size.height(), device_pixel_ratio, encoding_names[to_underlying(encoding)], record.size(), (MonotonicTime::now() - encoding_started).to_milliseconds());
     }
 
-    ++m_frame_seq;
-    m_frame_in_flight = true;
     m_frame_needs_full = false;
-    m_last_sent_frame_size = frame_size;
-    m_server.send_record(move(record));
+    send_frame_record(move(record), frame_size);
     return {};
 }
 
@@ -1333,7 +1441,7 @@ void ZweipunktWebView::handle_frame_ack(JsonObject const& ack)
     m_frame_in_flight = false;
     m_retired_shared_frame_buffer = nullptr;
     release_hidden_frame_buffers();
-    if (m_frame_needs_full || m_remaining_bands.has_value() || m_pending_damage.has_value())
+    if (m_frame_needs_full || m_remaining_bands.has_value() || m_pending_damage.has_value() || m_unannounced_damage.has_value())
         schedule_frame_flush();
 }
 

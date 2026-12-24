@@ -9,7 +9,9 @@
 #include <AK/JsonArray.h>
 #include <AK/Math.h>
 #include <AK/StringBuilder.h>
+#include <LibGfx/Bitmap.h>
 #include <LibTest/TestCase.h>
+#include <LibWebView/ZweipunktFrameEncoder.h>
 #include <LibWebView/ZweipunktFrameTurns.h>
 #include <LibWebView/ZweipunktProtocol.h>
 
@@ -1229,4 +1231,58 @@ TEST_CASE(eval_values_have_no_lone_surrogates)
     EXPECT_EQ(string_of("\"\\u00e9\\u0041\""sv), "éA"_string);
     auto object = MUST(eval_value_from_json("{\"\\ud800\":1}"sv));
     EXPECT_EQ(object.as_object().get_integer<int>("\uFFFD"sv), 1);
+}
+
+TEST_CASE(frame_ring_leaves_the_newest_frame_and_those_being_read_alone)
+{
+    using Ring = WebView::ZweipunktFrameRing;
+    auto ring = MUST(Ring::create({ 70, 50 }));
+    EXPECT_EQ(ring->row_stride() % 256, 0u);
+    EXPECT_EQ(ring->slot_size() % 16384, 0u);
+    EXPECT_EQ(ring->offset() % 16384, 0u);
+    EXPECT(ring->buffer().size() >= ring->offset() + Ring::slot_count * ring->slot_size());
+
+    // As a client maps it.
+    auto* memory = const_cast<u8*>(const_cast<WebView::ZweipunktSharedFrameBuffer&>(ring->buffer()).bytes().data());
+    auto newest_slot = [&] { return static_cast<u32>(*reinterpret_cast<u64*>(memory) & 0xff); };
+    auto& busy = *reinterpret_cast<u32*>(memory + 8);
+    auto pixel = [&](u32 slot, int x, int y) {
+        return *reinterpret_cast<u32*>(memory + ring->offset() + slot * ring->slot_size() + y * ring->row_stride() + x * 4);
+    };
+
+    auto bitmap = MUST(Gfx::Bitmap::create(Gfx::BitmapFormat::BGRA8888, { 70, 50 }));
+    auto publish = [&](int x, u32 color) {
+        bitmap->scanline(49)[x] = color;
+        return ring->publish(bitmap, { x, 49, 1, 1 });
+    };
+
+    // The first frame in a slot is a whole one, whatever changed last.
+    bitmap->scanline(0)[0] = 0xff000001;
+    EXPECT(publish(0, 0xff000002));
+    EXPECT_EQ(ring->serial(), 1u);
+    auto first = newest_slot();
+    EXPECT_EQ(pixel(first, 0, 0), 0xff000001u);
+    EXPECT_EQ(pixel(first, 0, 49), 0xff000002u);
+
+    // The client reads the first frame while others are published; each has the changes of all before it.
+    busy = 1u << first;
+    for (int x = 1; x < 6; ++x) {
+        EXPECT(publish(x, 0xff000010 + x));
+        EXPECT_NE(newest_slot(), first);
+        for (int changed = 1; changed <= x; ++changed)
+            EXPECT_EQ(pixel(newest_slot(), changed, 49), 0xff000010u + changed);
+    }
+    EXPECT_EQ(pixel(first, 1, 49), 0u);
+
+    // With another one being read, only the newest is left.
+    auto newest = newest_slot();
+    busy |= 1u << (3 - first - newest);
+    EXPECT(!publish(6, 0xff000016));
+    EXPECT_EQ(newest_slot(), newest);
+    EXPECT_EQ(ring->serial(), 6u);
+    busy = 1u << (3 - first - newest);
+    EXPECT(publish(7, 0xff000017));
+    EXPECT_EQ(newest_slot(), first);
+    for (int changed = 1; changed < 8; ++changed)
+        EXPECT_EQ(pixel(first, changed, 49), 0xff000010u + changed);
 }
