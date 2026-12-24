@@ -19,6 +19,7 @@
 #    include <IOSurface/IOSurface.h>
 #    include <LibCore/MachPort.h>
 #    include <LibCore/Platform/TaskRole.h>
+#    include <LibCore/Platform/ThreadQoS.h>
 #    include <LibCore/System.h>
 #    include <LibSandbox/Sandbox.h>
 #    include <LibTest/TestCase.h>
@@ -242,6 +243,20 @@ TEST_CASE(sandboxed_process_can_set_thread_qos)
         void* thread_qos_class = nullptr;
         pthread_join(thread, &thread_qos_class);
         return reinterpret_cast<uintptr_t>(thread_qos_class) == QOS_CLASS_USER_INITIATED;
+    }),
+        Outcome::Allowed);
+}
+
+TEST_CASE(sandboxed_process_can_make_a_thread_real_time)
+{
+    EXPECT_EQ(run_sandboxed([] {
+        pthread_t thread;
+        auto create_result = pthread_create(&thread, nullptr, [](void*) -> void* { return reinterpret_cast<void*>(static_cast<uintptr_t>(!Core::Platform::set_current_thread_to_real_time_audio().is_error())); }, nullptr);
+        if (create_result != 0)
+            return false;
+        void* succeeded = nullptr;
+        pthread_join(thread, &succeeded);
+        return succeeded != nullptr;
     }),
         Outcome::Allowed);
 }
