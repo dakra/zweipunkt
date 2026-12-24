@@ -14,6 +14,7 @@
 // Defined in Rust/src/thread_qos_ffi.rs.
 extern "C" {
 i32 core_set_current_thread_qos(u8 qos, i32 relative_priority);
+i32 core_set_current_thread_to_real_time_audio();
 #if defined(AK_OS_MACOS)
 u32 core_qos_class(u8 qos);
 #endif
@@ -21,9 +22,8 @@ u32 core_qos_class(u8 qos);
 
 namespace Core::Platform {
 
-ErrorOr<void> set_current_thread_qos(ThreadQoS qos, int relative_priority)
+static ErrorOr<void> error_or_success(i32 error)
 {
-    auto error = core_set_current_thread_qos(to_underlying(qos), relative_priority);
     if (error == 0)
         return {};
 #if defined(AK_OS_WINDOWS)
@@ -31,6 +31,16 @@ ErrorOr<void> set_current_thread_qos(ThreadQoS qos, int relative_priority)
 #else
     return Error::from_errno(error);
 #endif
+}
+
+ErrorOr<void> set_current_thread_qos(ThreadQoS qos, int relative_priority)
+{
+    return error_or_success(core_set_current_thread_qos(to_underlying(qos), relative_priority));
+}
+
+ErrorOr<void> set_current_thread_to_real_time_audio()
+{
+    return error_or_success(core_set_current_thread_to_real_time_audio());
 }
 
 #if defined(AK_OS_MACOS)
