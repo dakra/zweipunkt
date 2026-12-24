@@ -402,6 +402,8 @@ private:
     // Ends a frame that was being sent in bands; the view's next frame is a whole one.
     void stop_sending_frame();
     void release_hidden_frame_buffers();
+    // Mutes the view unless there is somebody to hear it.
+    void update_mute_state();
 
     void schedule_frame_flush();
     void flush_frame();

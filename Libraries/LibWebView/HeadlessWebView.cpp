@@ -95,6 +95,9 @@ HeadlessWebView::HeadlessWebView(Core::AnonymousBuffer theme, Web::DevicePixelSi
     m_window_size = viewport_size.to_type<int>();
     // NB: A headless view is a window of its own, and the one tab of a window is its current tab.
     set_current_tab_of_window(true);
+    // NB: A server unmutes the views that somebody hears.
+    if (Application::browser_options().headless_mode == HeadlessMode::Server)
+        m_mute_state = Web::HTML::MuteState::Muted;
 
     on_new_web_view = [this](auto, auto, CanonicalTraversable& traversable) {
         auto web_view = HeadlessWebView::create_child(*this, traversable, IsOwnedByParent::No, m_is_shown_to_a_user);

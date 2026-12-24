@@ -1052,6 +1052,7 @@ void ZweipunktWebView::update_visibility()
     else
         stop_sending_frame();
     release_hidden_frame_buffers();
+    update_mute_state();
     // NB: The pages of a view with an owner may capture while a client shows the view.
     if (m_owner.has_value()) {
         traversable().for_each_hosting_page([](WebContentPage& page) {
@@ -1083,6 +1084,14 @@ void ZweipunktWebView::release_hidden_frame_buffers()
     m_shared_frame_buffer = nullptr;
     m_retired_shared_frame_buffer = nullptr;
     m_frame_encoder.release_scratch();
+}
+
+void ZweipunktWebView::update_mute_state()
+{
+    auto is_heard = m_client_knows_view && m_server.client_plays_audio() && is_shown_to_a_user();
+    auto mute_state = is_heard ? Web::HTML::MuteState::Unmuted : Web::HTML::MuteState::Muted;
+    if (mute_state != page_mute_state())
+        set_page_mute_state(mute_state);
 }
 
 void ZweipunktWebView::client_stopped_using_shared_memory()
