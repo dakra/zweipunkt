@@ -54,6 +54,20 @@ pub fn set_current_thread_qos(qos: ThreadQoS, relative_priority: i32) -> io::Res
     platform::set_current_thread_qos(qos, relative_priority)
 }
 
+/// Runs the calling thread, which has to hand over audio every few milliseconds, so that it wakes in time. On macOS it
+/// is a real-time thread then, as those of CoreAudio that take the audio are, and has no class. Other platforms run it
+/// as a user-interactive one.
+///
+/// The kernel of macOS holds everything that a launchd job without a `ProcessType` starts, such as an editor that runs
+/// as a service, down to the utility class whatever its threads ask for, and lets their timed waits run up to 75 ms
+/// late. Real-time threads are exempt.
+pub fn set_current_thread_to_real_time_audio() -> io::Result<()> {
+    #[cfg(target_vendor = "apple")]
+    return platform::set_current_thread_to_real_time_audio();
+    #[cfg(not(target_vendor = "apple"))]
+    set_current_thread_qos(ThreadQoS::UserInteractive, 0)
+}
+
 #[cfg(target_vendor = "apple")]
 pub use platform::qos_class;
 
@@ -78,6 +92,54 @@ mod platform {
             0 => Ok(()),
             error => Err(io::Error::from_raw_os_error(error)),
         }
+    }
+
+    /// `mach_timebase_info_data_t` of <mach/mach_time.h>.
+    #[repr(C)]
+    struct TimebaseInfo {
+        numerator: u32,
+        denominator: u32,
+    }
+
+    unsafe extern "C" {
+        fn mach_timebase_info(info: *mut TimebaseInfo) -> libc::kern_return_t;
+    }
+
+    fn check(result: libc::kern_return_t) -> io::Result<()> {
+        if result == libc::KERN_SUCCESS {
+            Ok(())
+        } else {
+            Err(io::Error::other(format!("the kernel answered {result}")))
+        }
+    }
+
+    pub(super) fn set_current_thread_to_real_time_audio() -> io::Result<()> {
+        const COMPUTATION_IN_NANOSECONDS: u64 = 2_000_000;
+        const CONSTRAINT_IN_NANOSECONDS: u64 = 10_000_000;
+
+        let mut timebase = TimebaseInfo {
+            numerator: 0,
+            denominator: 0,
+        };
+        // SAFETY: The call only writes to the structure it is given.
+        check(unsafe { mach_timebase_info(&raw mut timebase) })?;
+        let to_absolute_time =
+            |nanoseconds: u64| (nanoseconds * u64::from(timebase.denominator) / u64::from(timebase.numerator)) as u32;
+        let mut policy = libc::thread_time_constraint_policy {
+            period: 0,
+            computation: to_absolute_time(COMPUTATION_IN_NANOSECONDS),
+            constraint: to_absolute_time(CONSTRAINT_IN_NANOSECONDS),
+            preemptible: 1,
+        };
+        // SAFETY: The policy is what its count says, and the port of the calling thread is not a right to give back.
+        check(unsafe {
+            libc::thread_policy_set(
+                libc::pthread_mach_thread_np(libc::pthread_self()),
+                libc::THREAD_TIME_CONSTRAINT_POLICY as libc::thread_policy_flavor_t,
+                (&raw mut policy).cast(),
+                libc::THREAD_TIME_CONSTRAINT_POLICY_COUNT,
+            )
+        })
     }
 }
 

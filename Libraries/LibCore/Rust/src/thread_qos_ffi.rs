@@ -6,13 +6,24 @@
 
 //! What LibCore/Platform/ThreadQoS.cpp calls.
 
-use ak::thread_qos::{ThreadQoS, set_current_thread_qos};
+use ak::thread_qos::{ThreadQoS, set_current_thread_qos, set_current_thread_to_real_time_audio};
+use std::io;
 
 /// Answers 0, or the system's error code.
 #[unsafe(no_mangle)]
 extern "C" fn core_set_current_thread_qos(qos: u8, relative_priority: i32) -> i32 {
     let qos = ThreadQoS::from_raw(qos).expect("C++ passes a class it has in common with Rust");
-    match set_current_thread_qos(qos, relative_priority) {
+    error_code(set_current_thread_qos(qos, relative_priority))
+}
+
+/// Answers 0, or the system's error code.
+#[unsafe(no_mangle)]
+extern "C" fn core_set_current_thread_to_real_time_audio() -> i32 {
+    error_code(set_current_thread_to_real_time_audio())
+}
+
+fn error_code(result: io::Result<()>) -> i32 {
+    match result {
         Ok(()) => 0,
         Err(error) => error.raw_os_error().unwrap_or(INVALID_ARGUMENT),
     }

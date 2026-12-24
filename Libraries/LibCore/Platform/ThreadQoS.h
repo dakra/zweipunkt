@@ -31,6 +31,9 @@ enum class ThreadQoS : u8 {
 // Calling pthread_setschedparam() on the same thread resets its QoS class.
 CORE_API ErrorOr<void> set_current_thread_qos(ThreadQoS, int relative_priority = 0);
 
+// For a thread that has to hand over audio every few milliseconds. The thread has no QoS class afterwards on macOS.
+CORE_API ErrorOr<void> set_current_thread_to_real_time_audio();
+
 #if defined(AK_OS_MACOS)
 // Applied at pthread_create() time, so the thread already waits for its first core at its own class.
 CORE_API ErrorOr<void> apply_thread_qos_to_pthread_attributes(pthread_attr_t&, ThreadQoS, int relative_priority = 0);

@@ -167,8 +167,12 @@ impl ClientConnection {
                     let pump = pump.clone();
                     let control_loop = control_loop.clone();
                     move || {
+                        // The rings run dry if the pump wakes late.
                         // NB: The thread still works at a lower class.
-                        let _ = ak::thread_qos::set_current_thread_qos(ak::thread_qos::ThreadQoS::UserInteractive, 0);
+                        if ak::thread_qos::set_current_thread_to_real_time_audio().is_err() {
+                            let _ =
+                                ak::thread_qos::set_current_thread_qos(ak::thread_qos::ThreadQoS::UserInteractive, 0);
+                        }
                         pump_thread_main(&pump, &control_loop);
                     }
                 })
