@@ -45,6 +45,8 @@ public:
     bool has_ready_client() const { return m_transport->has_client() && m_client.hello_done; }
     bool client_accepts_zstd() const { return m_client.accepts_zstd; }
     bool client_uses_shared_memory() const { return m_client.uses_shared_memory; }
+    // Whether the client takes the frames out of a ring in shared memory.
+    bool client_uses_frame_rings() const { return m_client.uses_shared_memory && m_client.uses_frame_rings; }
     // Whether the sound of this machine is that of the client's user.
     bool client_plays_audio() const { return m_client.plays_audio; }
     bool client_asks_for_credentials() const { return m_client.asks_for_credentials; }
@@ -105,6 +107,7 @@ private:
         bool hello_done { false };
         bool accepts_zstd { false };
         bool uses_shared_memory { false };
+        bool uses_frame_rings { false };
         bool plays_audio { false };
         bool takes_popups { false };
         bool asks_for_credentials { false };

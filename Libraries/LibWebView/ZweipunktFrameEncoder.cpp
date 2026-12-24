@@ -4,6 +4,7 @@
  * SPDX-License-Identifier: BSD-2-Clause
  */
 
+#include <AK/StdLibExtras.h>
 #include <LibGfx/Bitmap.h>
 #include <LibWebView/ZweipunktFrameEncoder.h>
 
@@ -21,9 +22,13 @@ static u64 s_next_segment_generation = 1;
 
 ErrorOr<NonnullOwnPtr<ZweipunktSharedFrameBuffer>> ZweipunktSharedFrameBuffer::create(size_t frame_size_in_bytes)
 {
+    return create_with_exact_size(frame_size_in_bytes + frame_size_in_bytes / 4);
+}
+
+ErrorOr<NonnullOwnPtr<ZweipunktSharedFrameBuffer>> ZweipunktSharedFrameBuffer::create_with_exact_size(size_t size)
+{
     auto page_size = static_cast<size_t>(::sysconf(_SC_PAGESIZE));
-    auto size = frame_size_in_bytes + frame_size_in_bytes / 4;
-    size = (size + page_size - 1) / page_size * page_size;
+    size = align_up_to(size, page_size);
 
     // macOS limits the name to 31 bytes.
     auto name = ByteString::formatted("/ladybird-{}-{}", getpid(), s_next_segment_generation++);
@@ -40,6 +45,18 @@ ErrorOr<NonnullOwnPtr<ZweipunktSharedFrameBuffer>> ZweipunktSharedFrameBuffer::c
         ::shm_unlink(name.characters());
         return error;
     }
+#if defined(AK_OS_LINUX)
+    // NB: Without memory of its own, a segment that finds /dev/shm full ends the process on the first write.
+    int allocate_errno = 0;
+    do {
+        allocate_errno = ::posix_fallocate(fd, 0, static_cast<off_t>(size));
+    } while (allocate_errno == EINTR);
+    if (allocate_errno != 0) {
+        ::close(fd);
+        ::shm_unlink(name.characters());
+        return Error::from_syscall("posix_fallocate"sv, allocate_errno);
+    }
+#endif
 
     auto* data = ::mmap(nullptr, size, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
     auto mmap_errno = errno;
@@ -60,6 +77,49 @@ ZweipunktSharedFrameBuffer::~ZweipunktSharedFrameBuffer()
 {
     ::munmap(m_data, m_size);
     ::shm_unlink(m_name.characters());
+}
+
+ErrorOr<NonnullOwnPtr<ZweipunktFrameRing>> ZweipunktFrameRing::create(Gfx::IntSize frame_size)
+{
+    auto row_stride = align_up_to(static_cast<size_t>(frame_size.width()) * 4, row_alignment);
+    auto slot_size = align_up_to(row_stride * frame_size.height(), slot_alignment);
+    auto buffer = TRY(ZweipunktSharedFrameBuffer::create_with_exact_size(slot_alignment + slot_count * slot_size));
+    return adopt_own(*new ZweipunktFrameRing(move(buffer), frame_size, slot_size, row_stride));
+}
+
+ZweipunktFrameRing::ZweipunktFrameRing(NonnullOwnPtr<ZweipunktSharedFrameBuffer> buffer, Gfx::IntSize frame_size, size_t slot_size, size_t row_stride)
+    : m_buffer(move(buffer))
+    , m_frame_size(frame_size)
+    , m_slot_size(slot_size)
+    , m_row_stride(row_stride)
+{
+    m_outdated.fill({ {}, frame_size });
+}
+
+bool ZweipunktFrameRing::publish(Gfx::Bitmap const& bitmap, Gfx::IntRect damage)
+{
+    damage.intersect({ {}, m_frame_size });
+    for (auto& outdated : m_outdated)
+        outdated = outdated.united(damage);
+
+    auto* newest = reinterpret_cast<u64*>(m_buffer->bytes().data());
+    auto const* busy = reinterpret_cast<u32 const*>(m_buffer->bytes().data() + 8);
+    // NB: The client marks a slot as busy and then looks whether it still is the newest, so a slot that is neither here
+    //     is not read until it is the newest again.
+    auto busy_slots = __atomic_load_n(busy, __ATOMIC_SEQ_CST);
+    for (u32 slot = 0; slot < slot_count; ++slot) {
+        if ((m_serial != 0 && slot == m_newest_slot) || (busy_slots & (1u << slot)) != 0)
+            continue;
+        auto rect = m_outdated[slot];
+        auto first_pixel = offset() + slot * m_slot_size + rect.y() * m_row_stride + static_cast<size_t>(rect.x()) * 4;
+        ZweipunktFrameEncoder::copy_pixels(bitmap, rect, m_buffer->bytes().slice(first_pixel), m_row_stride);
+        m_outdated[slot] = {};
+        m_newest_slot = slot;
+        ++m_serial;
+        __atomic_store_n(newest, m_serial << 8 | slot, __ATOMIC_SEQ_CST);
+        return true;
+    }
+    return false;
 }
 
 ZweipunktFrameEncoder::~ZweipunktFrameEncoder()
