@@ -38,6 +38,7 @@ ErrorOr<int> ladybird_main(Main::Arguments arguments)
     bool wait_for_debugger = false;
     bool disable_sandbox = false;
     bool is_headless = false;
+    bool has_null_input = false;
 
     StringView stats_log_directory;
     Core::ArgsParser args_parser;
@@ -48,6 +49,7 @@ ErrorOr<int> ladybird_main(Main::Arguments arguments)
     args_parser.add_option(wait_for_debugger, "Wait for debugger", "wait-for-debugger");
     args_parser.add_option(disable_sandbox, "Disable process sandboxing", "disable-sandbox");
     args_parser.add_option(is_headless, "Discard the mixed output instead of playing it", "headless");
+    args_parser.add_option(has_null_input, "Capture from a null input device", "null-input");
     args_parser.parse(arguments);
 
     auto stats_log = TRY(Core::StatsLog::create(stats_log_directory, "ladybird-audio"sv));
@@ -92,12 +94,16 @@ ErrorOr<int> ladybird_main(Main::Arguments arguments)
     if (!disable_sandbox)
         TRY(AudioServer::apply_sandbox(mach_server_name));
 
+    if (is_headless || has_null_input)
+        AudioServer::Tabs::the().use_null_input_device();
     if (is_headless) {
         AudioServer::Tabs::the().set_audio_output(Audio::AudioOutput::Null);
     } else {
         // The watch reports changes on the running loop, so it starts once there is one.
-        event_loop.deferred_invoke([] {
-            Audio::watch_platform_audio_devices([](ErrorOr<Audio::AudioDeviceEnumeration> devices) {
+        event_loop.deferred_invoke([has_null_input] {
+            Audio::watch_platform_audio_devices([has_null_input](ErrorOr<Audio::AudioDeviceEnumeration> devices) {
+                if (has_null_input && !devices.is_error())
+                    devices.value().inputs = { AudioServer::null_input_device() };
                 Audio::AudioDevices::the().report_device_list(move(devices));
             });
         });
