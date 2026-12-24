@@ -92,13 +92,9 @@ private:
     Audio::SampleSpecification m_specification;
 };
 
-void Tabs::set_audio_output(Audio::AudioOutput audio_output)
+Audio::AudioDeviceInfo null_input_device()
 {
-    m_audio_output = audio_output;
-    if (audio_output != Audio::AudioOutput::Null)
-        return;
-
-    Audio::AudioDeviceInfo null_input_device {
+    return {
         .dom_device_id = "null:input",
         .label = "Null input",
         .group_id = {},
@@ -106,7 +102,17 @@ void Tabs::set_audio_output(Audio::AudioOutput audio_output)
         .channel_count = 1,
         .is_default = true,
     };
-    Audio::AudioDevices::the().report_device_list(Audio::AudioDeviceEnumeration { .inputs = { move(null_input_device) }, .outputs = {} });
+}
+
+void Tabs::set_audio_output(Audio::AudioOutput audio_output)
+{
+    m_audio_output = audio_output;
+}
+
+void Tabs::use_null_input_device()
+{
+    m_uses_null_input_device = true;
+    Audio::AudioDevices::the().report_device_list(Audio::AudioDeviceEnumeration { .inputs = { null_input_device() }, .outputs = {} });
 }
 
 Tabs::Tab& Tabs::tab_for(u64 tab_id)
@@ -150,8 +156,8 @@ Tabs::Tab& Tabs::tab_for(u64 tab_id)
 Audio::CaptureDevices& Tabs::capture_devices()
 {
     if (!m_capture_devices) {
-        m_capture_devices = Audio::CaptureDevices::create([audio_output = m_audio_output](Audio::SampleSpecification const& specification, u32 fragment_size_bytes, StringView device_id, Audio::RecordStream::RecordCallback callback) {
-            if (audio_output == Audio::AudioOutput::Null)
+        m_capture_devices = Audio::CaptureDevices::create([uses_null_input_device = m_uses_null_input_device](Audio::SampleSpecification const& specification, u32 fragment_size_bytes, StringView device_id, Audio::RecordStream::RecordCallback callback) {
+            if (uses_null_input_device)
                 return Audio::RecordStream::CreatePromise::resolved(adopt_ref<Audio::RecordStream>(*new NullRecordStream(specification)));
             return Audio::create_platform_record_stream(specification, fragment_size_bytes, device_id, move(callback));
         });

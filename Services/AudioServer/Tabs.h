@@ -27,6 +27,8 @@ namespace AudioServer {
 
 class ControlConnection;
 
+Audio::AudioDeviceInfo null_input_device();
+
 // The tabs with connected client processes: each has a mixer, and the Browser's word on whether its pages hold the
 // microphone permission, on which playback groups may play, and on which the user has muted.
 class Tabs {
@@ -35,9 +37,10 @@ public:
 
     Tabs();
 
-    // Decides what every tab's devices are; headless instances discard their mix into a null stream and capture from a
-    // null input device.
+    // Decides what every tab's output is; headless instances discard their mix into a null stream.
     void set_audio_output(Audio::AudioOutput);
+    // Captures from a null input device, and reports it as the only device until others are.
+    void use_null_input_device();
     // The Browser rules on every capture request, and is asked over this connection.
     void set_control_connection(ControlConnection&);
 
@@ -68,6 +71,7 @@ private:
     RefPtr<Audio::CaptureDevices> m_capture_devices;
     int m_next_client_id { 1 };
     Audio::AudioOutput m_audio_output { Audio::AudioOutput::Platform };
+    bool m_uses_null_input_device { false };
 
     WeakPtr<ControlConnection> m_control_connection;
     CaptureActivity m_capture_activity;

@@ -915,6 +915,7 @@ void ZweipunktServer::handle_hello(JsonObject const& message)
     }
     // NB: Only the client knows whether it runs on this machine.
     m_client.uses_shared_memory = message.get_bool("shm"sv).value_or(false);
+    m_client.plays_audio = message.get_bool("audio"sv).value_or(false);
     m_client.takes_popups = message.get_bool("popups"sv).value_or(false);
     m_client.asks_for_credentials = message.get_bool("authentication"sv).value_or(false);
     m_client.hello_done = true;
@@ -997,6 +998,7 @@ JsonObject ZweipunktServer::welcome() const
     features.must_append("color_scheme"sv);
     features.must_append("force_dark"sv);
     features.must_append("authentication"sv);
+    features.must_append("audio"sv);
     welcome.set("features"sv, move(features));
     welcome.set("max_views"sv, static_cast<u64>(m_maximum_views));
     return welcome;
