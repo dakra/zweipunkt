@@ -10,6 +10,7 @@
 #include <AK/Math.h>
 #include <AK/Mutex.h>
 #include <LibAudio/NullPlaybackStream.h>
+#include <LibCore/Platform/ThreadQoS.h>
 #include <LibThreading/Thread.h>
 
 namespace Audio {
@@ -39,6 +40,9 @@ public:
     void start()
     {
         auto thread = MUST(Threading::Thread::try_create("Null Audio Output"sv, [self = NonnullRefPtr(*this)] {
+            // Late wakes slow down the clock of the media that plays through the stream.
+            if (auto result = Core::Platform::set_current_thread_to_real_time_audio(); result.is_error())
+                warnln("Null playback stream: {}", result.error());
             return self->thread_main();
         }));
         thread->start();

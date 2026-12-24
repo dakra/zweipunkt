@@ -92,7 +92,14 @@ impl State {
         let state = self.clone();
         std::thread::Builder::new()
             .name("Null Audio Output".into())
-            .spawn(move || state.thread_main(data_request_callback))
+            .spawn(move || {
+                // Late wakes slow down the clock of the media that plays through the stream.
+                #[cfg(target_vendor = "apple")]
+                if let Err(error) = libipc_rust::mach::set_current_thread_to_real_time_audio() {
+                    ak::warnln!("Null playback stream: {error}");
+                }
+                state.thread_main(data_request_callback);
+            })
             .expect("the null audio output thread to start");
     }
 

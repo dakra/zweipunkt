@@ -36,9 +36,15 @@ CORE_API ErrorOr<void> set_current_thread_qos(ThreadQoS, int relative_priority =
 // Applied at pthread_create() time, so it needs no extra syscall and works inside the helper process sandboxes.
 CORE_API ErrorOr<void> apply_thread_qos_to_pthread_attributes(pthread_attr_t&, ThreadQoS, int relative_priority = 0);
 
+// For a thread that has to hand over audio every few milliseconds. The kernel holds everything that a launchd job
+// without a ProcessType starts down to the utility QoS class whatever its threads ask for, and lets their timed waits
+// run up to 75 ms late. Real-time threads are exempt. The thread has no QoS class afterwards.
+CORE_API ErrorOr<void> set_current_thread_to_real_time_audio();
+
 #else
 
 inline ErrorOr<void> set_current_thread_qos(ThreadQoS, int = 0) { return {}; }
+inline ErrorOr<void> set_current_thread_to_real_time_audio() { return {}; }
 
 #endif
 

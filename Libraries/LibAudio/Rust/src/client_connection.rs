@@ -167,8 +167,11 @@ impl ClientConnection {
                     let pump = pump.clone();
                     let control_loop = control_loop.clone();
                     move || {
+                        // The rings run dry if the pump wakes late.
                         #[cfg(target_vendor = "apple")]
-                        libipc_rust::mach::set_current_thread_qos_to_user_interactive();
+                        if libipc_rust::mach::set_current_thread_to_real_time_audio().is_err() {
+                            libipc_rust::mach::set_current_thread_qos_to_user_interactive();
+                        }
                         pump_thread_main(&pump, &control_loop);
                     }
                 })

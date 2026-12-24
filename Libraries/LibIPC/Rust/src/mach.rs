@@ -102,10 +102,17 @@ pub fn is_valid(name: PortName) -> bool {
 pub const TRAILER_SIZE: usize = 8;
 pub const DEFAULT_RECEIVE_BUFFER_SIZE: usize = 65536;
 
+#[repr(C)]
+struct MachTimebaseInfo {
+    numerator: u32,
+    denominator: u32,
+}
+
 unsafe extern "C" {
     static mach_task_self_: PortName;
     static bootstrap_port: PortName;
 
+    fn mach_timebase_info(info: *mut MachTimebaseInfo) -> KernReturn;
     fn mach_msg(
         message: *mut c_void,
         option: i32,
@@ -186,6 +193,52 @@ pub fn set_current_thread_qos_to_user_interactive() {
     unsafe {
         libc::pthread_set_qos_class_self_np(libc::qos_class_t::QOS_CLASS_USER_INTERACTIVE, 0);
     }
+}
+
+/// Runs the calling thread as a real-time one, as CoreAudio does with the threads that take the audio.
+///
+/// The kernel holds everything that a launchd job without a `ProcessType` starts, such as an editor that runs as a
+/// service, down to the utility quality of service whatever its threads ask for, and lets their timed waits run up to
+/// 75 ms late. Real-time threads are exempt.
+pub fn set_current_thread_to_real_time_audio() -> Result<(), KernelError> {
+    const COMPUTATION_IN_NANOSECONDS: u64 = 2_000_000;
+    const CONSTRAINT_IN_NANOSECONDS: u64 = 10_000_000;
+
+    let mut timebase = MachTimebaseInfo {
+        numerator: 0,
+        denominator: 0,
+    };
+    // NB: The call only writes to the structure it is given.
+    let result = unsafe { mach_timebase_info(&raw mut timebase) };
+    if result != KERN_SUCCESS {
+        return Err(KernelError(result));
+    }
+    let to_absolute_time = |nanoseconds: u64| {
+        let ticks = nanoseconds
+            .saturating_mul(u64::from(timebase.denominator))
+            .checked_div(u64::from(timebase.numerator))
+            .unwrap();
+        u32::try_from(ticks).unwrap()
+    };
+    let mut policy = libc::thread_time_constraint_policy {
+        period: 0,
+        computation: to_absolute_time(COMPUTATION_IN_NANOSECONDS),
+        constraint: to_absolute_time(CONSTRAINT_IN_NANOSECONDS),
+        preemptible: 1,
+    };
+    // NB: The policy is what its count says, and the port of the calling thread is not a right to give back.
+    let result = unsafe {
+        libc::thread_policy_set(
+            libc::pthread_mach_thread_np(libc::pthread_self()),
+            libc::THREAD_TIME_CONSTRAINT_POLICY as libc::thread_policy_flavor_t,
+            (&raw mut policy).cast(),
+            libc::THREAD_TIME_CONSTRAINT_POLICY_COUNT,
+        )
+    };
+    if result != KERN_SUCCESS {
+        return Err(KernelError(result));
+    }
+    Ok(())
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
