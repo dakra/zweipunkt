@@ -402,6 +402,7 @@ private:
     // Ends a frame that was being sent in bands; the view's next frame is a whole one.
     void stop_sending_frame();
     void release_hidden_frame_buffers();
+    void release_shared_memory();
     // Mutes the view unless there is somebody to hear it.
     void update_mute_state();
 
@@ -410,6 +411,10 @@ private:
     ErrorOr<void> send_frame(Gfx::Bitmap const&, Gfx::IntSize frame_size, double device_pixel_ratio);
     // Returns whether the frame went into a segment the client has yet to see a frame in.
     ErrorOr<bool> write_frame_to_shared_memory(Gfx::Bitmap const&, Gfx::IntSize frame_size, Gfx::IntRect, bool whole_frame);
+    // Makes the frame the newest one of the ring, and tells the client about it if it knows of all before.
+    ErrorOr<void> publish_frame(Gfx::Bitmap const&, Gfx::IntSize frame_size, double device_pixel_ratio);
+    ErrorOr<void> make_frame_ring(Gfx::IntSize frame_size);
+    void send_frame_record(ByteBuffer, Gfx::IntSize frame_size);
     void handle_frame_ack(JsonObject const&);
 
     void set_viewport(JsonObject const&);
@@ -568,6 +573,13 @@ private:
     // the current one.
     OwnPtr<ZweipunktSharedFrameBuffer> m_retired_shared_frame_buffer;
     Gfx::IntSize m_shared_frame_size;
+    bool m_cannot_share_frames { false };
+
+    OwnPtr<ZweipunktFrameRing> m_frame_ring;
+    bool m_cannot_make_frame_ring { false };
+    // What changed in the ring since the last frame record.
+    Optional<Gfx::IntRect> m_unannounced_damage;
+    RefPtr<Core::Timer> m_publish_retry_timer;
 
     Web::UIEvents::MouseButton m_held_mouse_buttons { Web::UIEvents::MouseButton::None };
     int m_click_count { 1 };

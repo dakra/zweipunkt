@@ -46,6 +46,7 @@ enum class FrameEncoding : u8 {
     Raw = 0,
     Zstd = 1,
     Shm = 2,
+    Ring = 3,
 };
 
 constexpr u8 frame_flag_full = 1 << 0;
