@@ -36,8 +36,9 @@ See the [build instructions](Documentation/BuildInstructionsLadybird.md) for the
 [README of ladybird.el](https://github.com/dakra/ladybird.el#readme) for using it from Emacs.
 [UI/Zweipunkt/RELEASING.md](UI/Zweipunkt/RELEASING.md) tells how a release is made.
 
-This fork is not affiliated with the Ladybird project. The branch is rebased onto upstream from time to time. Please
-report problems with zweipunkt [to ladybird.el](https://github.com/dakra/ladybird.el/issues), not upstream.
+This fork is not affiliated with the Ladybird project. The branch is based on a release of Ladybird, which
+`zweipunkt --version` names, and is rebased when there is a newer one. Please report problems with zweipunkt
+[to ladybird.el](https://github.com/dakra/ladybird.el/issues), not upstream.
 
 The rest of this README is upstream's.
 
