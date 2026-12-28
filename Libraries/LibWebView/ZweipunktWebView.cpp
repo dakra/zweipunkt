@@ -642,18 +642,19 @@ ZweipunktWebView::ZweipunktWebView(Core::AnonymousBuffer theme, Web::DevicePixel
         select.set("min_width"sv, select_rect.width());
         select.set("items"sv, move(json_items));
         withdraw_requests(RequestKind::Select);
-        m_select_dropdown_request_id = request_id;
-        if (!open_request(RequestKind::Select, move(select)).has_value())
+        if (!open_request(RequestKind::Select, move(select), request_id).has_value())
             select_dropdown_closed(request_id, {});
     };
 
     // The page closed the dropdown itself, such as when the select went away.
-    on_close_select_dropdown = [this] {
-        withdraw_requests(RequestKind::Select);
-        m_select_dropdown_request_id.clear();
-    };
+    on_close_select_dropdown = [this] { withdraw_requests(RequestKind::Select); };
 
-    on_request_file_picker = [this](Web::HTML::FileFilter const& accepted_file_types, Web::HTML::AllowMultipleFiles allow_multiple_files) {
+    // The page that asked is gone.
+    on_withdraw_file_picker = [this] { withdraw_requests(RequestKind::FilePicker); };
+    on_withdraw_color_picker = [this] { withdraw_requests(RequestKind::ColorPicker); };
+    on_withdraw_date_picker = [this] { withdraw_requests(RequestKind::DatePicker); };
+
+    on_request_file_picker = [this](u64 picker_id, Web::HTML::FileFilter const& accepted_file_types, Web::HTML::AllowMultipleFiles allow_multiple_files) {
         JsonArray accept;
         for (auto const& filter : accepted_file_types.filters) {
             filter.visit(
@@ -683,27 +684,27 @@ ZweipunktWebView::ZweipunktWebView(Core::AnonymousBuffer theme, Web::DevicePixel
         picker.set("accept"sv, move(accept));
         picker.set("directory"sv, JsonValue {});
         withdraw_requests(RequestKind::FilePicker);
-        if (!open_request(RequestKind::FilePicker, move(picker)).has_value())
-            file_picker_closed({});
+        if (!open_request(RequestKind::FilePicker, move(picker), picker_id).has_value())
+            file_picker_closed(picker_id, {});
     };
 
-    on_request_color_picker = [this](Color current_color) {
+    on_request_color_picker = [this](u64 picker_id, Color current_color) {
         JsonObject picker;
         picker.set("current"sv, wire_formatted("#{:02x}{:02x}{:02x}", current_color.red(), current_color.green(), current_color.blue()));
         withdraw_requests(RequestKind::ColorPicker);
-        if (!open_request(RequestKind::ColorPicker, move(picker)).has_value())
-            color_picker_update({}, Web::HTML::ColorPickerUpdateState::Closed);
+        if (!open_request(RequestKind::ColorPicker, move(picker), picker_id).has_value())
+            color_picker_update(picker_id, {}, Web::HTML::ColorPickerUpdateState::Closed);
     };
 
-    on_request_date_picker = [this](Utf16String const& input_type, Utf16String const& value, Utf16String const& minimum, Utf16String const& maximum) {
+    on_request_date_picker = [this](u64 picker_id, Utf16String const& input_type, Utf16String const& value, Utf16String const& minimum, Utf16String const& maximum) {
         JsonObject picker;
         picker.set("input_type"sv, wire_text(input_type));
         picker.set("value"sv, wire_text(value));
         picker.set("min"sv, wire_text(minimum));
         picker.set("max"sv, wire_text(maximum));
         withdraw_requests(RequestKind::DatePicker);
-        if (!open_request(RequestKind::DatePicker, move(picker)).has_value())
-            date_picker_closed({});
+        if (!open_request(RequestKind::DatePicker, move(picker), picker_id).has_value())
+            date_picker_closed(picker_id, {});
     };
 
     on_request_permission = [this](PermissionPromptRequest const& request, PermissionPromptCallback on_outcome) {
@@ -4168,7 +4169,7 @@ void ZweipunktWebView::fail_element_requests(StringView text)
 
 static constexpr Array request_type_names = { "dialog"sv, "select"sv, "file_picker"sv, "color_picker"sv, "date_picker"sv, "permission"sv, "external_url"sv, "authentication"sv };
 
-Optional<u64> ZweipunktWebView::open_request(RequestKind kind, JsonObject request)
+Optional<u64> ZweipunktWebView::open_request(RequestKind kind, JsonObject request, u64 picker_id)
 {
     auto type = request_type_names[to_underlying(kind)];
 
@@ -4187,7 +4188,7 @@ Optional<u64> ZweipunktWebView::open_request(RequestKind kind, JsonObject reques
     auto client_is_asked = m_client_knows_view && asks_client(kind);
     if (client_is_asked)
         send(request);
-    m_open_requests.append({ id, kind, move(request), client_is_asked });
+    m_open_requests.append({ id, kind, move(request), client_is_asked, picker_id });
     if (kind == RequestKind::Dialog) {
         m_dialog_opened_at = MonotonicTime::now();
         if (!m_dialog_grace_timer) {
@@ -4354,14 +4355,14 @@ void ZweipunktWebView::withdraw_requests(RequestKind kind)
 void ZweipunktWebView::close_pickers_of_page()
 {
     for (auto const& request : m_open_requests) {
-        if (request.kind == RequestKind::Select && m_select_dropdown_request_id.has_value())
-            select_dropdown_closed(m_select_dropdown_request_id.release_value(), {});
+        if (request.kind == RequestKind::Select)
+            select_dropdown_closed(request.picker_id, {});
         else if (request.kind == RequestKind::FilePicker)
-            file_picker_closed({});
+            file_picker_closed(request.picker_id, {});
         else if (request.kind == RequestKind::ColorPicker)
-            color_picker_update({}, Web::HTML::ColorPickerUpdateState::Closed);
+            color_picker_update(request.picker_id, {}, Web::HTML::ColorPickerUpdateState::Closed);
         else if (request.kind == RequestKind::DatePicker)
-            date_picker_closed({});
+            date_picker_closed(request.picker_id, {});
     }
 }
 
@@ -4435,10 +4436,10 @@ void ZweipunktWebView::handle_dialog_closed(JsonObject const& object)
 
 void ZweipunktWebView::handle_select_closed(JsonObject const& object)
 {
-    if (!take_request(RequestKind::Select, object).has_value())
+    auto request = take_request(RequestKind::Select, object);
+    if (!request.has_value())
         return;
-    if (m_select_dropdown_request_id.has_value())
-        select_dropdown_closed(m_select_dropdown_request_id.release_value(), object.get_u32("item"sv));
+    select_dropdown_closed(request->picker_id, object.get_u32("item"sv));
     confirm_answer("select_closed"sv, object);
 }
 
@@ -4466,35 +4467,38 @@ void ZweipunktWebView::handle_file_picker_closed(JsonObject const& object)
         send_error(unread.first(), move(answer_to));
         return;
     }
-    if (!take_request(RequestKind::FilePicker, object).has_value())
+    auto request = take_request(RequestKind::FilePicker, object);
+    if (!request.has_value())
         return;
     for (auto const& text : unread)
         send_error(text);
-    file_picker_closed(move(files));
+    file_picker_closed(request->picker_id, move(files));
     confirm_answer("file_picker_closed"sv, object);
 }
 
 void ZweipunktWebView::handle_color_picker_closed(JsonObject const& object)
 {
-    if (!take_request(RequestKind::ColorPicker, object).has_value())
+    auto request = take_request(RequestKind::ColorPicker, object);
+    if (!request.has_value())
         return;
 
     Optional<Color> color;
     if (auto text = object.get_string("color"sv); text.has_value())
         color = Color::from_string(*text);
-    color_picker_update(color, Web::HTML::ColorPickerUpdateState::Closed);
+    color_picker_update(request->picker_id, color, Web::HTML::ColorPickerUpdateState::Closed);
     confirm_answer("color_picker_closed"sv, object);
 }
 
 void ZweipunktWebView::handle_date_picker_closed(JsonObject const& object)
 {
-    if (!take_request(RequestKind::DatePicker, object).has_value())
+    auto request = take_request(RequestKind::DatePicker, object);
+    if (!request.has_value())
         return;
 
     Optional<Utf16String> value;
     if (auto text = object.get_string("value"sv); text.has_value())
         value = Utf16String::from_utf8(*text);
-    date_picker_closed(move(value));
+    date_picker_closed(request->picker_id, move(value));
     confirm_answer("date_picker_closed"sv, object);
 }
 

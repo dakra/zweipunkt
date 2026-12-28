@@ -130,6 +130,8 @@ private:
         RequestKind kind { RequestKind::Dialog };
         JsonObject message;
         bool client_is_asked { false };
+        // What the view calls the list or the picker that the page has open.
+        u64 picker_id { 0 };
     };
 
     struct BeforeUnload {
@@ -512,7 +514,7 @@ private:
     void did_finish_hint_activation(WebContentPage&, u64 request_id, bool clicked);
 
     // Asks the client, unless the request does not fit a record.
-    Optional<u64> open_request(RequestKind, JsonObject);
+    Optional<u64> open_request(RequestKind, JsonObject, u64 picker_id = 0);
     // Asks the client about an alert, a confirmation or a prompt. One that cannot be asked is closed for the page.
     bool open_dialog(Web::PendingDialog, JsonObject);
     void close_pending_dialog(bool accepted, Optional<Utf16String> prompt_response);
@@ -721,8 +723,6 @@ private:
     u64 m_loads_begun { 0 };
     // The screenshot that the page has been asked for.
     Optional<PendingScreenshot> m_pending_screenshot;
-    // The page's request for the select dropdown that the client was asked about.
-    Optional<u64> m_select_dropdown_request_id;
 
     Vector<OpenRequest> m_open_requests;
     // The request that the alert, confirmation or prompt the page waits in was asked with.

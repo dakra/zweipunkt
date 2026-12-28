@@ -683,8 +683,6 @@ StringView css_cursor_name(Gfx::Cursor const& cursor)
         return "crosshair"sv;
     case Gfx::StandardCursor::IBeam:
         return "text"sv;
-    case Gfx::StandardCursor::VerticalIBeam:
-        return "vertical-text"sv;
     case Gfx::StandardCursor::ResizeHorizontal:
         return "ew-resize"sv;
     case Gfx::StandardCursor::ResizeVertical:

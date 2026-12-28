@@ -166,7 +166,8 @@ private:
     Vector<NonnullOwnPtr<ZweipunktWebView>> m_views;
     // The views their pages closed, which go once the callbacks they are closed from have returned.
     Vector<NonnullOwnPtr<ZweipunktWebView>> m_closing_views;
-    // The session of the private views, which ends without an owner. The server is one, as a download can outlast them.
+    // The session of the private views, which ends with the last reference to it. The server has one, as a download can
+    // outlast them.
     RefPtr<BrowsingSession> m_private_session;
     u32 m_next_view_id { 1 };
     ZweipunktFrameTurns m_frame_turns;

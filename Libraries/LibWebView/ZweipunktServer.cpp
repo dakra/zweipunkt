@@ -182,8 +182,7 @@ ZweipunktServer::~ZweipunktServer()
         Core::EventLoop::unregister_signal(id);
     m_views.clear();
     m_closing_views.clear();
-    if (auto private_session = exchange(m_private_session, nullptr))
-        private_session->remove_browsing_owner();
+    m_private_session = nullptr;
     m_transport->shutdown();
     s_the_server = nullptr;
 }
@@ -616,10 +615,8 @@ ZweipunktWebView& ZweipunktServer::create_view(Web::DevicePixelSize size, double
 {
     VERIFY(m_views.size() < m_maximum_views);
     m_views.append(ZweipunktWebView::create(m_theme, size, device_pixel_ratio, is_private, *this, m_next_view_id++, traversable));
-    if (is_private == IsPrivate::Yes && !m_private_session) {
+    if (is_private == IsPrivate::Yes && !m_private_session)
         m_private_session = m_views.last()->session();
-        m_private_session->add_browsing_owner();
-    }
     return *m_views.last();
 }
 
@@ -683,7 +680,7 @@ void ZweipunktServer::end_unused_private_session()
             return;
     }
     Application::the().reset_private_browsing_session();
-    exchange(m_private_session, nullptr)->remove_browsing_owner();
+    m_private_session = nullptr;
 }
 
 void ZweipunktServer::handle_control(JsonObject const& message)
