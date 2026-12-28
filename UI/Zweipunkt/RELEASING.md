@@ -3,6 +3,18 @@
 A release has an archive for macOS on arm64 and one for Linux on x86_64, each with an archive of the source code that
 the licences of its libraries ask for. `Meta/package-zweipunkt.py` makes both.
 
+The branch `zweipunkt` is based on the tag of a release of Ladybird, not on its `master`. A release branch of Ladybird
+leaves `master` some days before the tag, so the branch can need changes to code that only `master` has. For a newer
+release of Ladybird, before the steps below:
+
+```bash
+git fetch https://github.com/LadybirdBrowser/ladybird tag OLD_TAG tag NEW_TAG
+git rebase --onto NEW_TAG OLD_TAG zweipunkt
+```
+
+Then set `ZWEIPUNKT_LADYBIRD_VERSION` and `ZWEIPUNKT_LADYBIRD_DATE` in `Libraries/LibWebView/ZweipunktVersion.h`, build
+with `./Meta/ladybird.py build`, as `ninja` alone does not update the libraries of vcpkg, and run the tests.
+
 1. Set `ZWEIPUNKT_VERSION` in `Libraries/LibWebView/ZweipunktVersion.h`, and push the commit that is to be released.
 
 2. Clone that commit into a new directory on each system. The programs contain the path of the directory, so use one
@@ -34,7 +46,7 @@ the licences of its libraries ask for. `Meta/package-zweipunkt.py` makes both.
    [ladybird.el](https://github.com/dakra/ladybird.el) with them, `LADYBIRD` being the path of `bin/zweipunkt`. On
    Linux the geolocation step of `t8` fails, as the server has no source of locations there.
 
-6. Make the release from a directory with the four archives. `COMMIT` is the full hash, and the notes name the commit of
+6. Make the release from a directory with the four archives. `COMMIT` is the full hash, and the notes name the release of
    Ladybird that `zweipunkt --version` prints:
 
    ```bash
