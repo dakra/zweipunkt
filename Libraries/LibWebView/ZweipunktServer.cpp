@@ -16,6 +16,7 @@
 #include <LibWebView/Application.h>
 #include <LibWebView/BrowsingSession.h>
 #include <LibWebView/FaviconStore.h>
+#include <LibWebView/FetchController.h>
 #include <LibWebView/URL.h>
 #include <LibWebView/Utilities.h>
 #include <LibWebView/ZweipunktProtocol.h>
@@ -679,6 +680,10 @@ void ZweipunktServer::end_unused_private_session()
         if (FileDownloader::status_is_active(download.status))
             return;
     }
+    // NB: A download that waits for its response is in no list yet. It would begin after the session has ended.
+    for (auto& pending : m_private_session->pending_download_fetches)
+        pending.value->cancel();
+    m_private_session->pending_download_fetches.clear();
     Application::the().reset_private_browsing_session();
     m_private_session = nullptr;
 }
