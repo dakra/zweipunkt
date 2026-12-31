@@ -164,6 +164,7 @@ endpoint WebContentServer routed by Web::PageId page_id
     complete_history_operation(Web::PageId page_id, Web::HTML::CrossProcessId operation_id, Web::HistoryOperationOutcome outcome, Optional<i32> target_entry_step, u64 session_history_entry_count) =|
 
     set_viewport(Web::PageId page_id, Web::DevicePixelSize size, double device_pixel_ratio, Web::ViewportIsFullscreen is_fullscreen) =|
+    take_held_viewport_size(Web::PageId page_id) =|
     set_viewport_is_fullscreen(Web::PageId page_id, Web::ViewportIsFullscreen is_fullscreen) =|
     deny_fullscreen_window(Web::PageId page_id) =|
     end_middle_button_scroll_for_press(Web::PageId page_id, u64 input_event_id) =|
