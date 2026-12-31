@@ -37,7 +37,7 @@ with `./Meta/ladybird.py build`, as `ninja` alone does not update the libraries 
    removes the source code of versions that it replaced:
 
    ```bash
-   tar -c rust-toolchain.toml Meta/Docker/ci UI/Zweipunkt/Dockerfile |
+   tar -c rust-toolchain.toml Meta/Docker/ci Meta/install-make.sh UI/Zweipunkt/Dockerfile |
        docker build --pull --no-cache -t zweipunkt-builder -f UI/Zweipunkt/Dockerfile -
    docker run --rm -it -u "$(id -u):$(id -g)" -e HOME=/tmp -v "$PWD:/zweipunkt" -w /zweipunkt zweipunkt-builder
    ```
