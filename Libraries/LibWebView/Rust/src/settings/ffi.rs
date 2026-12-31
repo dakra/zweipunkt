@@ -189,6 +189,8 @@ pub enum SettingsChange {
         zoom_level: f64,
         is_private: bool,
     },
+    /// Of the pages whose host has no choice of its own.
+    ForceDarkEnabled(bool),
     ForceDarkForHost {
         host: FfiBytes,
         choice: ForceDarkChoice,
@@ -431,6 +433,7 @@ pub unsafe extern "C" fn webview_settings_change(settings: &mut Settings, change
             zoom_level,
             is_private,
         } => settings.set_zoom_for_host(&text(host), zoom_level, is_private),
+        SettingsChange::ForceDarkEnabled(enabled) => settings.change(|values| values.enable_force_dark = enabled),
         SettingsChange::ForceDarkForHost {
             host,
             choice,

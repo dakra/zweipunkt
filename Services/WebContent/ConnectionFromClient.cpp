@@ -2287,7 +2287,7 @@ void ConnectionFromClient::take_element_screenshot(Web::PageId page_id, Composit
 {
     auto page = this->page(page_id);
     if (!page.has_value() || !PageElements::take_screenshot(page->page(), request_id, node_id))
-        async_did_cancel_screenshot(page_id, request_id);
+        async_did_cancel_screenshot(request_id);
 }
 
 void ConnectionFromClient::get_document_source(Web::PageId page_id, u64 request_id, u64 maximum_bytes)

@@ -15,7 +15,6 @@
 #include <LibWeb/DOM/Document.h>
 #include <LibWeb/DOM/Element.h>
 #include <LibWeb/DOM/ElementFactory.h>
-#include <LibWeb/DOM/NodeList.h>
 #include <LibWeb/DOM/Range.h>
 #include <LibWeb/DOM/RustFFI.h>
 #include <LibWeb/DOM/ShadowRoot.h>
@@ -184,13 +183,26 @@ static bool is_link(Web::DOM::Element const& element)
     return href_of(element).has_value();
 }
 
+Utf16String input_value(Web::HTML::HTMLInputElement const& input)
+{
+    return Utf16String::adopt_raw(Web::DOM::RustFFI::rust_page_input_value(&input));
+}
+
+Optional<StringView> computed_role_of(Web::DOM::Element const& element)
+{
+    ReadonlyBytes name;
+    if (!Web::DOM::RustFFI::rust_page_computed_role(&element, &name))
+        return {};
+    return StringView { name };
+}
+
 bool is_text_field(Web::DOM::Element const& element)
 {
     if (auto const* text_area = as_if<Web::HTML::HTMLTextAreaElement>(element))
-        return static_cast<Web::HTML::FormAssociatedElement const&>(*text_area).is_mutable();
+        return Web::HTML::is_mutable(*text_area);
     if (auto const* input = as_if<Web::HTML::HTMLInputElement>(element))
-        return static_cast<Web::HTML::FormAssociatedElement const&>(*input).is_mutable() && Web::HTML::input_has_type_fact(*input, Web::DOM::RustFFI::INPUT_FACT_HAS_SELECTABLE_TEXT);
-    return element.is_editing_host();
+        return Web::HTML::is_mutable(*input) && Web::HTML::input_has_type_fact(*input, Web::DOM::RustFFI::INPUT_FACT_HAS_SELECTABLE_TEXT);
+    return Web::DOM::RustFFI::rust_page_is_editing_host(&element);
 }
 
 enum class Qualification : u8 {
@@ -264,21 +276,23 @@ static String collapsed(StringView text)
 static String text_of_element(Web::DOM::Element& element)
 {
     if (auto* html_element = as_if<Web::HTML::HTMLElement>(element))
-        return html_element->inner_text().to_utf8_but_should_be_ported_to_utf16();
+        return Web::HTML::get_the_text_steps(*html_element).to_utf8_but_should_be_ported_to_utf16();
     return element.text_content().value_or({}).to_utf8_but_should_be_ported_to_utf16();
+}
+
+static Vector<GC::Root<Web::DOM::Element>> labels_of(Web::DOM::Element const& element)
+{
+    Vector<GC::Root<Web::DOM::Element>> labels;
+    Web::DOM::RustFFI::rust_page_labels(&element, &labels, [](void* labels, Web::DOM::Node* label) {
+        static_cast<Vector<GC::Root<Web::DOM::Element>>*>(labels)->append(GC::make_root(static_cast<Web::DOM::Element&>(*label)));
+    });
+    return labels;
 }
 
 static String label_text_of(Web::DOM::Element& element)
 {
-    auto* html_element = as_if<Web::HTML::HTMLElement>(element);
-    if (!html_element)
-        return {};
-    auto labels = html_element->labels();
-    if (!labels || labels->length() == 0)
-        return {};
-    if (auto* label = as_if<Web::DOM::Element>(const_cast<Web::DOM::Node*>(labels->item(0))))
-        return text_of_element(*label);
-    return {};
+    auto labels = labels_of(element);
+    return labels.is_empty() ? String {} : text_of_element(*labels.first());
 }
 
 static String hint_text_of(Web::DOM::Element& element)
@@ -300,11 +314,11 @@ static String hint_text_of(Web::DOM::Element& element)
         String own;
         auto type_state = Web::HTML::input_type_state(*input);
         if (first_is_one_of(type_state, SubmitButton, ResetButton, Button))
-            own = Web::HTML::input_value(*input).to_utf8_but_should_be_ported_to_utf16();
+            own = input_value(*input).to_utf8_but_should_be_ported_to_utf16();
         else if (type_state == ImageButton)
             own = attribute(Web::HTML::AttributeNames::alt);
         else if (!first_is_one_of(type_state, Checkbox, RadioButton, Password, FileUpload))
-            own = Web::HTML::input_value(*input).to_utf8_but_should_be_ported_to_utf16();
+            own = input_value(*input).to_utf8_but_should_be_ported_to_utf16();
         return first_of({ own, label_text_of(element), attribute(Web::HTML::AttributeNames::placeholder), attribute(Web::HTML::AttributeNames::title) });
     }
     if (auto* text_area = as_if<Web::HTML::HTMLTextAreaElement>(element))
@@ -312,7 +326,7 @@ static String hint_text_of(Web::DOM::Element& element)
     if (auto* select = as_if<Web::HTML::HTMLSelectElement>(element)) {
         String selected;
         select->for_each_in_subtree_of_type<Web::HTML::HTMLOptionElement>([&](Web::HTML::HTMLOptionElement& option) {
-            if (!Web::HTML::option_selectedness(option))
+            if (!(option.class_state() & Web::DOM::RustFFI::OPTION_SELECTEDNESS))
                 return TraversalDecision::Continue;
             selected = utf8(option.text_content());
             return TraversalDecision::Break;
@@ -360,7 +374,7 @@ static CSSPixelRect bounding_client_rect_of(Web::DOM::Element const& element)
 void for_each_flat_tree_child(Web::DOM::Node& node, Function<void(Web::DOM::Node&)> const& callback)
 {
     if (auto* element = as_if<Web::DOM::Element>(node)) {
-        if (auto shadow_root = element->shadow_root(); shadow_root && !shadow_root->is_user_agent_internal()) {
+        if (auto shadow_root = element->shadow_root(); shadow_root && !Web::DOM::is_user_agent_internal(*shadow_root)) {
             shadow_root->for_each_child([&](Web::DOM::Node& child) {
                 callback(child);
                 return IterationDecision::Continue;
@@ -368,7 +382,7 @@ void for_each_flat_tree_child(Web::DOM::Node& node, Function<void(Web::DOM::Node
             return;
         }
         if (auto* slot = as_if<Web::HTML::HTMLSlotElement>(*element)) {
-            Web::HTML::assign_slottables_if_needed(*slot);
+            Web::DOM::RustFFI::rust_page_assign_slottables(slot);
             if (auto assigned = Web::HTML::assigned_nodes_internal(*slot); !assigned.is_empty()) {
                 for (auto const& assigned_node : assigned)
                     callback(*assigned_node);
@@ -385,7 +399,7 @@ void for_each_flat_tree_child(Web::DOM::Node& node, Function<void(Web::DOM::Node
 static Vector<CSSPixelRect> own_client_rects_of(Web::DOM::Element const& element)
 {
     Vector<CSSPixelRect> rects;
-    Web::DOM::RustFFI::rust_dom_element_client_rects(&element, &rects, [](void* rects, CSSPixelRect rect) { static_cast<Vector<CSSPixelRect>*>(rects)->append(rect); });
+    Web::DOM::RustFFI::rust_page_client_rects(&element, &rects, [](void* rects, CSSPixelRect rect) { static_cast<Vector<CSSPixelRect>*>(rects)->append(rect); });
     return rects;
 }
 
@@ -417,13 +431,13 @@ static bool clips_what_is_in_it(Web::DOM::Element const& element, Web::CSS::Comp
 static void add_client_rects_of(Web::DOM::Text& text, Vector<CSSPixelRect>& rects, GC::Ptr<Web::DOM::Range>& range)
 {
     // NB: The space between two elements is nothing that shows.
-    if (text.data().is_ascii_whitespace())
+    if (Web::DOM::data_of(text).is_ascii_whitespace())
         return;
     // NB: A document keeps track of each of its ranges until that is collected, so one is used for all texts.
     if (!range)
         range = Web::DOM::Range::create(text.document());
-    MUST(range->set_start(text, 0));
-    MUST(range->set_end(text, text.length()));
+    if (!Web::DOM::RustFFI::rust_page_select_node_contents(range.ptr(), &text))
+        return;
     Web::DOM::RustFFI::rust_dom_range_client_rects(range.ptr(), &rects, [](void* rects, Web::DOM::RustFFI::ClientRect rect) {
         static_cast<Vector<CSSPixelRect>*>(rects)->empend(CSSPixels::nearest_value_for(rect.x), CSSPixels::nearest_value_for(rect.y), CSSPixels::nearest_value_for(rect.width), CSSPixels::nearest_value_for(rect.height));
     });
@@ -432,9 +446,12 @@ static void add_client_rects_of(Web::DOM::Text& text, Vector<CSSPixelRect>& rect
 static void add_client_rects_of(Web::DOM::Element& element, Vector<CSSPixelRect>& rects, GC::Ptr<Web::DOM::Range>& range)
 {
     // NB: This is false for an element without a box too, and brings the style up to date.
-    auto is_visible = element.check_visibility({ .visibility_property = true });
+    auto is_visible = Web::DOM::RustFFI::rust_page_is_visible(&element, false);
     auto style = element.computed_style();
     if (!style || (!is_visible && !element.has_display_contents()))
+        return;
+    // NB: What a closed details element holds, for one, has boxes that are not painted.
+    if (!is_visible && Web::DOM::RustFFI::rust_dom_is_in_content_visibility_hidden_skipped_contents(&element))
         return;
     if (is_visible) {
         auto own_rects = own_client_rects_of(element);
@@ -607,18 +624,18 @@ static void collect_document(Collection& collection, Web::DOM::Document& documen
 
     document.for_each_shadow_including_inclusive_descendant([&](Web::DOM::Node& node) {
         // NB: What is inside a form control or the labels is no candidate.
-        if (auto const* shadow_root = as_if<Web::DOM::ShadowRoot>(node); shadow_root && shadow_root->is_user_agent_internal())
+        if (auto const* shadow_root = as_if<Web::DOM::ShadowRoot>(node); shadow_root && Web::DOM::is_user_agent_internal(*shadow_root))
             return TraversalDecision::SkipChildrenAndContinue;
         auto* element = as_if<Web::DOM::Element>(node);
         if (!element)
             return TraversalDecision::Continue;
 
-        if (auto* container = as_if<Web::HTML::NavigableContainer>(*element); container && container->content_navigable()) {
+        if (auto* container = as_if<Web::HTML::NavigableContainer>(*element); container && Web::HTML::content_navigable(*container)) {
             if (auto box = box_of_frame(*container, read); box.has_value()) {
                 auto origin = box->origin.translated(offset);
                 auto visible = box->visible.translated(offset).intersected(clip);
                 auto transparent = has_opacity_zero(*container, read);
-                if (is<Web::HTML::LocalNavigable>(*container->content_navigable())) {
+                if (is<Web::HTML::LocalNavigable>(*Web::HTML::content_navigable(*container))) {
                     if (!transparent)
                         local_frames.append({ GC::make_root(*container), origin, visible });
                 } else {
@@ -630,7 +647,7 @@ static void collect_document(Collection& collection, Web::DOM::Document& documen
                         exposed = hit.ptr() == container;
                     }
                     JsonObject frame;
-                    frame.set("navigable"sv, root_name(container->content_navigable()->id()));
+                    frame.set("navigable"sv, root_name(Web::HTML::content_navigable(*container)->id()));
                     frame.set("exposed"sv, exposed);
                     collection.frames.must_append(move(frame));
                 }
@@ -666,7 +683,7 @@ static void collect_document(Collection& collection, Web::DOM::Document& documen
     });
 
     for (auto& frame : local_frames) {
-        auto* navigable = as_if<Web::HTML::LocalNavigable>(frame.container->content_navigable().ptr());
+        auto* navigable = as_if<Web::HTML::LocalNavigable>(Web::HTML::content_navigable(*frame.container).ptr());
         if (navigable && navigable->active_document())
             collect_document(collection, *navigable->active_document(), navigable->id(), frame.origin, frame.visible);
     }
@@ -677,12 +694,10 @@ static void drop_redundant(Vector<Found>& found)
 {
     HashTable<Web::DOM::Node const*> labels_of_listed_controls;
     for (auto const& item : found) {
-        auto* html_element = as_if<Web::HTML::HTMLElement>(*item.element);
-        if (!html_element || is<Web::HTML::HTMLLabelElement>(*html_element))
+        if (is<Web::HTML::HTMLLabelElement>(*item.element))
             continue;
-        auto labels = html_element->labels();
-        for (u32 index = 0; labels && index < labels->length(); ++index)
-            labels_of_listed_controls.set(labels->item(index));
+        for (auto const& label : labels_of(*item.element))
+            labels_of_listed_controls.set(label.ptr());
     }
     found.remove_all_matching([&](Found const& item) {
         return labels_of_listed_controls.contains(item.element.ptr());
@@ -788,6 +803,11 @@ static GC::Ref<Web::DOM::Element> create_element(Web::DOM::Document& document, U
     return element;
 }
 
+static GC::Ref<Web::DOM::Text> create_text(Web::DOM::Document& document, Utf16String data)
+{
+    return as<Web::DOM::Text>(*Web::DOM::RustFFI::rust_dom_create_text(&document, move(data).into_raw()));
+}
+
 static void update_label(Label& label, bool shown, size_t typed_length)
 {
     auto* box = as_if<Web::DOM::Element>(Web::DOM::Node::from_unique_id(label.box));
@@ -797,8 +817,8 @@ static void update_label(Label& label, bool shown, size_t typed_length)
         return;
     label.shown = shown;
     typed_length = min(typed_length, label.text.bytes().size());
-    typed->set_data(Utf16String::from_utf8(label.text.bytes_as_string_view().substring_view(0, typed_length)));
-    rest->set_data(Utf16String::from_utf8(label.text.bytes_as_string_view().substring_view(typed_length)));
+    Web::DOM::set_data(*typed, Utf16String::from_utf8(label.text.bytes_as_string_view().substring_view(0, typed_length)));
+    Web::DOM::set_data(*rest, Utf16String::from_utf8(label.text.bytes_as_string_view().substring_view(typed_length)));
     auto style = MUST(String::formatted("{} left: {}px; top: {}px; display: {};", label_style, label.position.x(), label.position.y(), shown ? "block"sv : "none"sv));
     box->set_attribute_value(Web::HTML::AttributeNames::style, Utf16String::from_utf8(style));
 }
@@ -845,9 +865,7 @@ void draw(Web::Page& page, JsonValue const& labels)
         auto host = hosts.get(&document);
         if (!host.has_value()) {
             auto host_element = create_element(document, "ladybirdhints"_utf16_fly_string, host_style);
-            auto shadow_root = Web::DOM::ShadowRoot::create(document, host_element, Web::DOM::ShadowRootMode::Closed);
-            shadow_root->set_user_agent_internal(true);
-            host_element->set_shadow_root(shadow_root);
+            GC::Ref shadow_root = as<Web::DOM::ShadowRoot>(*Web::DOM::RustFFI::rust_dom_create_user_agent_shadow_root(host_element.ptr()));
             MUST(document.document_element()->append_child(host_element));
             state->value.label_hosts.append(host_element->unique_id());
             hosts.set(&document, { GC::make_root(host_element), GC::make_root(shadow_root) });
@@ -856,8 +874,8 @@ void draw(Web::Page& page, JsonValue const& labels)
 
         auto box = create_element(document, Web::HTML::TagNames::span, label_style);
         auto typed_part = create_element(document, Web::HTML::TagNames::span, "color: #d04000;"sv);
-        auto typed = Web::DOM::Text::create(document, {});
-        auto rest = Web::DOM::Text::create(document, Utf16String::from_utf8(pair.as_array()[1].as_string()));
+        auto typed = create_text(document, {});
+        auto rest = create_text(document, Utf16String::from_utf8(pair.as_array()[1].as_string()));
         MUST(typed_part->append_child(typed));
         MUST(box->append_child(typed_part));
         MUST(box->append_child(rest));
@@ -926,7 +944,7 @@ static void place_caret(Web::DOM::Element& element)
         return;
     }
     if (auto selection = element.document().get_selection())
-        (void)selection->collapse(&element, element.length());
+        selection->collapse(element, element.length());
 }
 
 // Whether the label of the element is where it was drawn, in a host that is attached and styled as it was put: the

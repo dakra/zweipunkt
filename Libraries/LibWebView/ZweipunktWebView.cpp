@@ -543,30 +543,30 @@ ZweipunktWebView::ZweipunktWebView(Core::AnonymousBuffer theme, Web::DevicePixel
         return popup.handle();
     };
 
-    on_request_alert = [this](Utf16String const& text) {
+    on_request_alert = [this](URL::Origin const& origin, Utf16String const& text) {
         JsonObject dialog;
         dialog.set("kind"sv, "alert"sv);
         dialog.set("message"sv, wire_text(text));
         dialog.set("default"sv, JsonValue {});
-        dialog.set("origin"sv, wire_text(url().origin().serialize()));
+        dialog.set("origin"sv, wire_text(origin.serialize()));
         open_dialog(Web::PendingDialog::Alert, move(dialog));
     };
 
-    on_request_confirm = [this](Utf16String const& text) {
+    on_request_confirm = [this](URL::Origin const& origin, Utf16String const& text) {
         JsonObject dialog;
         dialog.set("kind"sv, "confirm"sv);
         dialog.set("message"sv, wire_text(text));
         dialog.set("default"sv, JsonValue {});
-        dialog.set("origin"sv, wire_text(url().origin().serialize()));
+        dialog.set("origin"sv, wire_text(origin.serialize()));
         open_dialog(Web::PendingDialog::Confirm, move(dialog));
     };
 
-    on_request_prompt = [this](Utf16String const& text, Utf16String const& default_text) {
+    on_request_prompt = [this](URL::Origin const& origin, Utf16String const& text, Utf16String const& default_text) {
         JsonObject dialog;
         dialog.set("kind"sv, "prompt"sv);
         dialog.set("message"sv, wire_text(text));
         dialog.set("default"sv, wire_text(default_text));
-        dialog.set("origin"sv, wire_text(url().origin().serialize()));
+        dialog.set("origin"sv, wire_text(origin.serialize()));
         if (open_dialog(Web::PendingDialog::Prompt, move(dialog)))
             m_pending_prompt_text = default_text;
     };
@@ -654,9 +654,10 @@ ZweipunktWebView::ZweipunktWebView(Core::AnonymousBuffer theme, Web::DevicePixel
     // The page closed the dropdown itself, such as when the select went away.
     on_close_select_dropdown = [this] { withdraw_requests(RequestKind::Select); };
 
-    // The page that asked is gone.
+    // The page that asked is gone, or no longer asks.
     on_withdraw_dialog = [this] { withdraw_requests(RequestKind::Dialog); };
     on_withdraw_file_picker = [this] { withdraw_requests(RequestKind::FilePicker); };
+    on_withdraw_color_picker = [this] { withdraw_requests(RequestKind::ColorPicker); };
     on_withdraw_date_picker = [this] { withdraw_requests(RequestKind::DatePicker); };
 
     on_request_file_picker = [this](Web::HTML::FileFilter const& accepted_file_types, Web::HTML::AllowMultipleFiles allow_multiple_files) {
@@ -693,12 +694,12 @@ ZweipunktWebView::ZweipunktWebView(Core::AnonymousBuffer theme, Web::DevicePixel
             file_picker_closed({});
     };
 
-    on_request_color_picker = [this](Color current_color) {
+    on_request_color_picker = [this](u64 picker_id, Color current_color) {
         JsonObject picker;
         picker.set("current"sv, wire_formatted("#{:02x}{:02x}{:02x}", current_color.red(), current_color.green(), current_color.blue()));
         withdraw_requests(RequestKind::ColorPicker);
         if (!open_request(RequestKind::ColorPicker, move(picker)).has_value())
-            color_picker_update({}, Web::HTML::ColorPickerUpdateState::Closed);
+            color_picker_update(picker_id, {}, Web::HTML::ColorPickerUpdateState::Closed);
     };
 
     on_request_date_picker = [this](Utf16String const& input_type, Utf16String const& value, Utf16String const& minimum, Utf16String const& maximum) {
@@ -1560,9 +1561,7 @@ void ZweipunktWebView::toggle_force_dark(JsonObject const& object)
     // NB: The settings take the path of an about: URL for its host, but that is no site.
     auto host = url().scheme() == "about"sv ? String {} : current_host_for_settings();
     if (scope == "all"sv) {
-        auto content_settings = settings.content_settings();
-        content_settings.enable_force_dark = !content_settings.enable_force_dark;
-        settings.set_content_settings(move(content_settings));
+        settings.set_force_dark_enabled(!settings.content_settings().enable_force_dark);
     } else if (scope == "site"sv) {
         if (host.is_empty()) {
             send_error("the page has no site"sv, move(request));
@@ -1570,13 +1569,11 @@ void ZweipunktWebView::toggle_force_dark(JsonObject const& object)
         }
         auto enabled = !force_dark_enabled();
         // A private view's own settings are over those of the profile.
-        auto enabled_without_own_setting = is_private() == IsPrivate::Yes ? settings.force_dark_for_host(host) : settings.content_settings().enable_force_dark;
+        auto enabled_without_own_setting = is_private() == IsPrivate::Yes ? settings.force_dark_for_host(host, IsPrivate::No) : settings.content_settings().enable_force_dark;
         if (enabled != enabled_without_own_setting)
             set_force_dark_enabled(enabled);
-        else if (is_private() == IsPrivate::Yes)
-            settings.reset_private_force_dark_for_host(host);
         else
-            settings.reset_host_setting(HostSetting::ForceDark, host);
+            settings.reset_force_dark_for_host(host, is_private());
     } else {
         send_error("toggle_force_dark needs scope all or site"sv, move(request));
         return;
@@ -4361,7 +4358,7 @@ void ZweipunktWebView::close_pickers_of_page()
         else if (request.kind == RequestKind::FilePicker)
             file_picker_closed({});
         else if (request.kind == RequestKind::ColorPicker)
-            color_picker_update({}, Web::HTML::ColorPickerUpdateState::Closed);
+            color_picker_update(m_color_picker_id, {}, Web::HTML::ColorPickerUpdateState::Closed);
         else if (request.kind == RequestKind::DatePicker)
             date_picker_closed({});
     }
@@ -4483,7 +4480,7 @@ void ZweipunktWebView::handle_color_picker_closed(JsonObject const& object)
     Optional<Color> color;
     if (auto text = object.get_string("color"sv); text.has_value())
         color = Color::from_string(*text);
-    color_picker_update(color, Web::HTML::ColorPickerUpdateState::Closed);
+    color_picker_update(m_color_picker_id, color, Web::HTML::ColorPickerUpdateState::Closed);
     confirm_answer("color_picker_closed"sv, object);
 }
 

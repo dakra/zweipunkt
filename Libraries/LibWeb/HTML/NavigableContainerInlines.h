@@ -45,7 +45,7 @@ PermissionsPolicy::PermissionsPolicy create_a_permissions_policy(GC::Ptr<Navigab
 // The Hub process routes input over a navigable another process hosts by the rect of its container's content box
 // in the viewport of the local root, and tells that navigable the part of it the top-level viewport shows. Both
 // are reported whenever they change.
-void report_content_navigable_viewport_rect(NavigableContainer&, Layout::BegunRead const&);
+WEB_API void report_content_navigable_viewport_rect(NavigableContainer&, Layout::BegunRead const&);
 
 // The natural size of the <svg> document element of the document that an embed or object element shows in its
 // content navigable, which that document's layout works out and hands over here. Its members are empty if that

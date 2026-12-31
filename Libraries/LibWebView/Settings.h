@@ -287,6 +287,8 @@ public:
     // Private windows start from the profile's choices, and keep their own in memory only, for as long as the private
     // session lasts.
     bool force_dark_for_host(StringView host, IsPrivate) const;
+    // Of the pages whose host has no choice of its own.
+    void set_force_dark_enabled(bool);
     void set_force_dark_for_host(String const& host, bool enabled, IsPrivate);
     void reset_force_dark_for_host(String const& host, IsPrivate);
     HashMap<String, bool> force_dark_per_host(IsPrivate) const;

@@ -4465,7 +4465,7 @@ ErrorOr<LexicalPath> Application::default_path_for_downloaded_file(ByteString co
         auto directory = ZweipunktServer::download_directory(name.bytes_as_string_view(), view);
         if (!directory.has_value())
             return Error::from_errno(ECANCELED);
-        return unique_download_path(*directory, name);
+        return m_file_downloader.free_destination(*directory, name);
     }
 #endif
 
