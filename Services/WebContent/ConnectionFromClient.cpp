@@ -350,6 +350,12 @@ void ConnectionFromClient::set_hosted_root_viewport(Web::PageId page_id, Web::HT
         page->set_hosted_root_viewport(navigable_id, size, viewport_intersection, device_pixel_ratio);
 }
 
+void ConnectionFromClient::take_held_viewport_size(Web::PageId page_id)
+{
+    if (auto page = this->page(page_id); page.has_value() && page->page().has_local_traversable())
+        page->page().local_traversable()->take_held_viewport_size();
+}
+
 void ConnectionFromClient::set_viewport_is_fullscreen(Web::PageId page_id, Web::ViewportIsFullscreen is_fullscreen)
 {
     if (auto page = this->page(page_id); page.has_value())

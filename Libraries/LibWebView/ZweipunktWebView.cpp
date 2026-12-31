@@ -1464,6 +1464,9 @@ void ZweipunktWebView::set_viewport(JsonObject const& object)
     m_frame_needs_full = true;
     if (!ZweipunktServer::control_connection_of(request).has_value())
         return;
+    // NB: The page holds a new size back until its next rendering update, and what the connection asks next can come
+    //     before that.
+    page().async_take_held_viewport_size();
     // The answer has the size that the view took, which can be less than was asked for.
     auto done = message("done"sv);
     done.set("request"sv, move(request));
