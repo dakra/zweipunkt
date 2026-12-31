@@ -789,7 +789,7 @@ void ZweipunktServer::handle_control(JsonObject const& message)
         "request_selection"sv, "screenshot"sv, "eval"sv, "complete"sv, "click"sv, "fill"sv, "wait_for"sv,
         "wait_for_load"sv, "set_console"sv, "request_console"sv, "request_source"sv, "hints"sv, "hints_narrow"sv,
         "hints_end"sv, "request_snapshot"sv, "press"sv, "hover"sv, "request_network"sv, "drag"sv, "wheel"sv,
-        "toggle_force_dark"sv, "toggle_content_blocking"sv
+        "toggle_force_dark"sv, "toggle_content_blocking"sv, "set_muted"sv
     };
     if (type->starts_with_bytes("hints"sv) && commands.contains_slow(type->bytes_as_string_view())) {
         // NB: An error that answers a hints message names the session it did.
@@ -1026,6 +1026,7 @@ JsonObject ZweipunktServer::welcome() const
     features.must_append("shm_ring"sv);
     features.must_append("audio"sv);
     features.must_append("history_removal"sv);
+    features.must_append("mute"sv);
     welcome.set("features"sv, move(features));
     welcome.set("max_views"sv, static_cast<u64>(m_maximum_views));
     return welcome;

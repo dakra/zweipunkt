@@ -16,6 +16,8 @@
 #include <AK/Vector.h>
 #include <LibCore/Forward.h>
 #include <LibGfx/Rect.h>
+#include <LibWakeLock/DisplaySleepInhibitor.h>
+#include <LibWakeLock/SystemSleepInhibitor.h>
 #include <LibWebCommon/HTML/CrossProcessId.h>
 #include <LibWebCommon/UIEvents/MouseButton.h>
 #include <LibWebView/HeadlessWebView.h>
@@ -403,8 +405,12 @@ private:
     void stop_sending_frame();
     void release_hidden_frame_buffers();
     void release_shared_memory();
-    // Mutes the view unless there is somebody to hear it.
+    // Whether the sound of the view reaches somebody, unless they muted it.
+    bool reaches_a_listener() const;
+    // Mutes the view if its sound reaches nobody, or if the client muted it.
     void update_mute_state();
+    // Keeps the machine awake while somebody at it watches a video of the view or hears the view.
+    void update_sleep_inhibitors();
 
     void schedule_frame_flush();
     void flush_frame();
@@ -549,8 +555,15 @@ private:
     Optional<String> m_owner;
     // Whether the client wants the view shown, as it last said with set_visibility.
     bool m_visible_to_client { true };
+    // Whether the client wants the view muted, as it last said with set_muted.
+    bool m_muted_by_client { false };
     // Whether the page renders and is visible to its scripts.
     bool m_renders { false };
+
+    // Whether a video that plays wants the screen to stay on.
+    bool m_wants_screen_on { false };
+    Optional<WakeLock::DisplaySleepInhibitor> m_display_sleep_inhibitor;
+    Optional<WakeLock::SystemSleepInhibitor> m_system_sleep_inhibitor;
 
     bool m_state_scheduled { false };
     String m_last_sent_state;

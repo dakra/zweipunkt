@@ -247,6 +247,16 @@ ZweipunktWebView::ZweipunktWebView(Core::AnonymousBuffer theme, Web::DevicePixel
     on_url_change = [this](auto const&) { schedule_state(); };
     on_loading_state_change = [this](bool) { schedule_state(); };
     on_load_start = [this] { ++m_loads_begun; };
+    on_tab_indicator_change = [this](TabIndicator indicator, bool) {
+        if (indicator != TabIndicator::PlayingAudio)
+            return;
+        update_sleep_inhibitors();
+        schedule_state();
+    };
+    on_screen_wake_lock_state_changed = [this](Web::ScreenWakeLockState state) {
+        m_wants_screen_on = state == Web::ScreenWakeLockState::Acquired;
+        update_sleep_inhibitors();
+    };
 
     on_load_finish = [this](URL::URL const& url) {
         send_state();
@@ -998,6 +1008,10 @@ void ZweipunktWebView::send_state()
     state.set("zoom"sv, zoom_level());
     if (page_cover_hold())
         state.set("covered"sv, true);
+    if (tab_indicator_visible(TabIndicator::PlayingAudio) && reaches_a_listener())
+        state.set("audible"sv, true);
+    if (m_muted_by_client)
+        state.set("muted"sv, true);
 
     auto serialized = state.serialized();
     if (serialized == m_last_sent_state)
@@ -1095,12 +1109,33 @@ void ZweipunktWebView::release_shared_memory()
     m_unannounced_damage.clear();
 }
 
+bool ZweipunktWebView::reaches_a_listener() const
+{
+    return m_client_knows_view && m_server.client_plays_audio() && is_shown_to_a_user();
+}
+
 void ZweipunktWebView::update_mute_state()
 {
-    auto is_heard = m_client_knows_view && m_server.client_plays_audio() && is_shown_to_a_user();
+    auto is_heard = reaches_a_listener() && !m_muted_by_client;
     auto mute_state = is_heard ? Web::HTML::MuteState::Unmuted : Web::HTML::MuteState::Muted;
     if (mute_state != page_mute_state())
         set_page_mute_state(mute_state);
+    update_sleep_inhibitors();
+    schedule_state();
+}
+
+void ZweipunktWebView::update_sleep_inhibitors()
+{
+    // NB: Only a client on this machine plays its sound.
+    if (!m_wants_screen_on || !is_visible_to_client() || !m_server.client_plays_audio())
+        m_display_sleep_inhibitor.clear();
+    else if (!m_display_sleep_inhibitor.has_value())
+        m_display_sleep_inhibitor = WakeLock::DisplaySleepInhibitor::create(sleep_inhibition_reason("Playing video"sv, url(), is_private()));
+
+    if (!tab_indicator_visible(TabIndicator::PlayingAudio) || page_mute_state() == Web::HTML::MuteState::Muted)
+        m_system_sleep_inhibitor.clear();
+    else if (!m_system_sleep_inhibitor.has_value())
+        m_system_sleep_inhibitor = WakeLock::SystemSleepInhibitor::create(sleep_inhibition_reason("Playing audio"sv, url(), is_private()));
 }
 
 void ZweipunktWebView::client_stopped_using_shared_memory()
@@ -1664,6 +1699,9 @@ void ZweipunktWebView::handle_message(StringView type, JsonObject const& object)
         m_visible_to_client = object.get_bool("visible"sv).value_or(true);
         update_visibility();
         ask_client_what_is_open();
+    } else if (type == "set_muted"sv) {
+        m_muted_by_client = object.get_bool("muted"sv).value_or(true);
+        update_mute_state();
     } else if (type == "set_focus"sv) {
         auto focused = object.get_bool("focused"sv).value_or(true);
         set_has_system_focus(focused);
