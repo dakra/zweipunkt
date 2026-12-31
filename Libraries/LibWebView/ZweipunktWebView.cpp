@@ -2785,7 +2785,7 @@ void ZweipunktWebView::list_hints()
     describe(traversable(), {});
 
     auto list = ZweipunktProtocol::merge_hint_answers(session.answers, navigables, viewport_size().to_type<int>(), m_device_pixel_ratio * zoom_level());
-    session.labels = ZweipunktProtocol::hint_labels(session.alphabet, list.items.size());
+    session.labels = ZweipunktProtocol::hint_labels_by_size(session.alphabet, list.items);
 
     JsonArray items;
     HashMap<WebContentPage*, JsonArray> labels_by_page;
@@ -2844,12 +2844,11 @@ void ZweipunktWebView::handle_hints_narrow(JsonObject const& object)
         return;
     }
     // NB: Until the processes have answered, the labels are at most as long as those of the most items there can be.
-    auto label_length = session->labels.is_empty()
-        ? ZweipunktProtocol::hint_label_length(session->alphabet.bytes().size(), ZweipunktProtocol::maximum_hint_count)
-        : session->labels.first().bytes().size();
+    auto label_length = ZweipunktProtocol::hint_label_length(session->alphabet.bytes().size(),
+        session->labels.is_empty() ? ZweipunktProtocol::maximum_hint_count : session->labels.size());
     auto prefix = object.get_string("prefix"sv);
     if (!prefix.has_value() || !ZweipunktProtocol::is_valid_hint_prefix(*prefix, session->alphabet, label_length)) {
-        send_hint_error("hints_narrow needs a prefix of characters of the alphabet, no longer than the labels"sv, echoed(object, "id"sv));
+        send_hint_error("hints_narrow needs a prefix of characters of the alphabet, no longer than the longest label"sv, echoed(object, "id"sv));
         return;
     }
 

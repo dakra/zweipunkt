@@ -499,6 +499,8 @@ static CSSPixelRect bounding_rect_of(Vector<CSSPixelRect> const& rects)
 struct HitPoint {
     CSSPixelPoint point;
     CSSPixelPoint label_position;
+    // The bounding box of what shows of the element.
+    CSSPixelRect shown;
 };
 
 // The points of a visible box a hit test tries, cheapest first: the middle, the corners and the middles of the edges
@@ -533,35 +535,53 @@ static Web::DOM::Element& part_to_click(Web::DOM::Element& element)
     return element;
 }
 
+// The element's boxes, cut to what its scroll containers and the other boxes around it that clip show of them.
+static Vector<CSSPixelRect> cut_to_containing_blocks(Web::DOM::Element const& element, Vector<CSSPixelRect> rects)
+{
+    Web::Layout::ForcedReadScope read { element.document() };
+    if (auto const* layout_node = element.layout_node(read)) {
+        for (auto& rect : rects)
+            rect = Web::Painting::visible_rect_in_containing_blocks(*layout_node, rect, Web::Layout::RustFFI::ViewportSpace::LayoutViewport);
+    }
+    return rects;
+}
+
 // A point of one of the element's boxes, in the local root's viewport, inside the clip, where a mouse event would hit
 // the part of the element to click or something in it, or the element where no point hits that part. The first box
 // that shows any of itself gives the label its place.
 // NB: A mouse event is at a whole device pixel, so that is where the point is tried.
 static Optional<HitPoint> hit_point_of(Web::Page& page, Web::HTML::LocalNavigable& root, Web::DOM::Element& element, Vector<CSSPixelRect> const& rects, CSSPixelPoint offset, CSSPixelRect const& clip)
 {
-    auto hit_point_in = [&](Web::DOM::Element& target) -> Optional<HitPoint> {
-        Optional<CSSPixelPoint> label_position;
-        for (auto const& rect : rects) {
-            auto visible = rect.translated(offset).intersected(clip);
-            if (visible.width() < 1 || visible.height() < 1)
-                continue;
-            if (!label_position.has_value())
-                label_position = visible.location();
+    auto hit_point_in = [&](Web::DOM::Element& target, Vector<CSSPixelRect> const& boxes) -> Optional<HitPoint> {
+        for (auto const& visible : boxes) {
             for (auto candidate : points_to_try(visible)) {
                 auto point = page.device_to_css_point(page.css_to_device_point(candidate));
                 if (!visible.contains(point))
                     continue;
                 auto hit = Web::node_hit_from_local_root(root, point);
                 if (hit && Web::is_in_flat_tree_of(target, *hit))
-                    return HitPoint { point, *label_position };
+                    return HitPoint { point, boxes.first().location(), bounding_rect_of(boxes) };
             }
         }
         return {};
     };
-    auto& part = part_to_click(element);
-    if (auto point = hit_point_in(part); point.has_value() || &part == &element)
+    auto hit_point_in_boxes = [&](Vector<CSSPixelRect> const& boxes) -> Optional<HitPoint> {
+        Vector<CSSPixelRect> visible_boxes;
+        for (auto const& box : boxes) {
+            auto visible = box.translated(offset).intersected(clip);
+            if (visible.width() >= 1 && visible.height() >= 1)
+                visible_boxes.append(visible);
+        }
+        auto& part = part_to_click(element);
+        if (auto point = hit_point_in(part, visible_boxes); point.has_value() || &part == &element)
+            return point;
+        return hit_point_in(element, visible_boxes);
+    };
+    // NB: What is in an element can show where the element itself is cut off.
+    auto cut_rects = cut_to_containing_blocks(element, rects);
+    if (auto point = hit_point_in_boxes(cut_rects); point.has_value() || cut_rects == rects)
         return point;
-    return hit_point_in(element);
+    return hit_point_in_boxes(rects);
 }
 
 // The content box of a frame that shows its document, in the viewport of the document that the frame is in: where it
@@ -579,7 +599,7 @@ static Optional<FrameBox> box_of_frame(Web::HTML::NavigableContainer const& cont
     auto content_box = Web::Painting::absolute_rect(*layout_node);
     return FrameBox {
         Web::Painting::rect_to_viewport(*layout_node, { content_box.location(), {} }, Web::Layout::RustFFI::ViewportSpace::VisualViewport).location(),
-        Web::Painting::rect_to_viewport(*layout_node, content_box, Web::Layout::RustFFI::ViewportSpace::VisualViewport),
+        Web::Painting::visible_rect_in_containing_blocks(*layout_node, Web::Painting::rect_to_viewport(*layout_node, content_box, Web::Layout::RustFFI::ViewportSpace::VisualViewport), Web::Layout::RustFFI::ViewportSpace::VisualViewport),
     };
 }
 
@@ -677,7 +697,7 @@ static void collect_document(Collection& collection, Web::DOM::Document& documen
             frame,
             qualification,
             Candidate { collection.root_id, offset, clip, hit_point->label_position.translated(-offset) },
-            rect.translated(offset),
+            hit_point->shown,
         });
         return TraversalDecision::Continue;
     });

@@ -237,34 +237,50 @@ TEST_CASE(hint_session_ids)
     EXPECT(!hint_session_id(JsonObject {}).has_value());
 }
 
-TEST_CASE(hint_labels_have_the_shortest_common_length)
+TEST_CASE(hint_labels_are_short_and_begin_no_other)
 {
     EXPECT(hint_labels("ab"sv, 0).is_empty());
     EXPECT_EQ(hint_labels("ab"sv, 1), (Vector<String> { "a"_string }));
     EXPECT_EQ(hint_labels("ab"sv, 2), (Vector<String> { "a"_string, "b"_string }));
-    EXPECT_EQ(hint_labels("ab"sv, 3), (Vector<String> { "aa"_string, "ab"_string, "ba"_string }));
-    EXPECT_EQ(hint_labels("asd"sv, 4), (Vector<String> { "aa"_string, "as"_string, "ad"_string, "sa"_string }));
+    EXPECT_EQ(hint_labels("ab"sv, 3), (Vector<String> { "a"_string, "ba"_string, "bb"_string }));
+    EXPECT_EQ(hint_labels("ab"sv, 5), (Vector<String> { "ba"_string, "bb"_string, "aa"_string, "aba"_string, "abb"_string }));
+    EXPECT_EQ(hint_labels("asd"sv, 4), (Vector<String> { "a"_string, "s"_string, "da"_string, "ds"_string }));
+    EXPECT_EQ(hint_labels("asd"sv, 6), (Vector<String> { "a"_string, "da"_string, "ds"_string, "dd"_string, "sa"_string, "ss"_string }));
 
     for (auto alphabet : { "ab"sv, "asdf"sv, "0123456789"sv, "abcdefghijklmnopqrstuvwxyz0123456789"sv }) {
-        for (size_t count : { 1uz, 2uz, 9uz, 10uz, 11uz, 100uz, 999uz, 1000uz }) {
+        for (size_t count : { 1uz, 2uz, 9uz, 10uz, 11uz, 36uz, 37uz, 100uz, 999uz, 1000uz }) {
             auto labels = hint_labels(alphabet, count);
             EXPECT_EQ(labels.size(), count);
+            EXPECT_EQ(labels.last().bytes().size(), hint_label_length(alphabet.length(), count));
 
-            size_t length = 1;
-            for (size_t capacity = alphabet.length(); capacity < count; capacity *= alphabet.length())
-                ++length;
-
-            HashTable<String> distinct;
-            for (auto const& label : labels) {
-                EXPECT_EQ(label.bytes().size(), length);
+            size_t previous_length = 1;
+            for (size_t index = 0; index < labels.size(); ++index) {
+                auto const& label = labels[index];
                 for (auto character : label.bytes())
                     EXPECT(alphabet.contains(static_cast<char>(character)));
-                distinct.set(label);
+                EXPECT(label.bytes().size() >= previous_length);
+                previous_length = label.bytes().size();
+                for (size_t other = 0; other < labels.size(); ++other)
+                    EXPECT(other == index || !labels[other].starts_with_bytes(label));
             }
-            EXPECT_EQ(distinct.size(), count);
         }
     }
-    EXPECT_EQ(hint_labels("ab"sv, 1000)[999], "bbbbbaabbb"_string);
+}
+
+TEST_CASE(larger_hint_items_get_shorter_labels)
+{
+    auto item = [](double width, double height) {
+        HintListItem item;
+        item.item.width = width;
+        item.item.height = height;
+        return item;
+    };
+    EXPECT(hint_labels_by_size("ab"sv, {}).is_empty());
+    // Items whose areas are the same whole number keep their order.
+    EXPECT_EQ(hint_labels_by_size("asd"sv, { item(10, 10), item(30, 10), item(10.01, 10), item(5, 100), item(20, 5) }),
+        (Vector<String> { "da"_string, "s"_string, "ds"_string, "a"_string, "dd"_string }));
+    EXPECT_EQ(hint_labels_by_size("ab"sv, { item(1, 1), item(AK::NaN<double>, 1), item(AK::Infinity<double>, 1) }),
+        (Vector<String> { "ba"_string, "bb"_string, "a"_string }));
 }
 
 TEST_CASE(hint_prefixes)
@@ -288,10 +304,11 @@ TEST_CASE(hint_label_masks)
 {
     auto labels = hint_labels("asd"sv, 5);
     EXPECT_EQ(hint_label_mask(labels, ""sv), "11111"_string);
-    EXPECT_EQ(hint_label_mask(labels, "a"sv), "11100"_string);
-    EXPECT_EQ(hint_label_mask(labels, "sa"sv), "00010"_string);
+    EXPECT_EQ(hint_label_mask(labels, "a"sv), "10000"_string);
+    EXPECT_EQ(hint_label_mask(labels, "d"sv), "00111"_string);
+    EXPECT_EQ(hint_label_mask(labels, "ds"sv), "00010"_string);
     EXPECT_EQ(hint_label_mask(labels, "x"sv), "00000"_string);
-    EXPECT_EQ(hint_label_mask(labels, "saa"sv), "00000"_string);
+    EXPECT_EQ(hint_label_mask(labels, "dsa"sv), "00000"_string);
     EXPECT_EQ(hint_label_mask(labels, "\"); alert(1); (\""sv), "00000"_string);
 }
 
