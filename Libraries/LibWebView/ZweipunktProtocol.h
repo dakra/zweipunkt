@@ -310,12 +310,15 @@ WEBVIEW_API HintList merge_hint_answers(Vector<HintAnswerFromProcess> const&, Ve
 WEBVIEW_API bool is_valid_hint_alphabet(StringView);
 // A client names a hint session with a non-negative integer below 2^53.
 WEBVIEW_API Optional<u64> hint_session_id(JsonValue const&);
-// The shortest length of labels that gives each of COUNT items its own.
+// The length of the longest of the labels of COUNT items.
 WEBVIEW_API size_t hint_label_length(size_t alphabet_length, size_t count);
-// Characters of the alphabet, no more than the labels have.
+// Characters of the alphabet, no more than the longest label has.
 WEBVIEW_API bool is_valid_hint_prefix(StringView prefix, StringView alphabet, size_t label_length);
-// The labels of COUNT items: all of the shortest length that gives each its own, in the order of the alphabet.
+// COUNT labels, the shortest first, none of which begins another. These are the characters of the alphabet; while there
+// are too few, the last of the shortest makes room for those that begin with it.
 WEBVIEW_API Vector<String> hint_labels(StringView alphabet, size_t count);
+// The label of each item: the larger what shows of it, the earlier in hint_labels.
+WEBVIEW_API Vector<String> hint_labels_by_size(StringView alphabet, Vector<HintListItem> const& items);
 // One character per label: '1' when it starts with the prefix, else '0'.
 WEBVIEW_API String hint_label_mask(Vector<String> const& labels, StringView prefix);
 // The index of an item that hints_end asks to activate, if `activate` names one of COUNT items.

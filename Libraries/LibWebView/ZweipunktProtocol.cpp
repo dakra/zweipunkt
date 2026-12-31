@@ -776,22 +776,39 @@ Vector<String> hint_labels(StringView alphabet, size_t count)
     VERIFY(is_valid_hint_alphabet(alphabet));
 
     Vector<String> labels;
-    if (count == 0)
-        return labels;
-
-    auto length = hint_label_length(alphabet.length(), count);
-
-    labels.ensure_capacity(count);
-    Vector<char, 16> characters;
-    characters.resize(length);
-    for (size_t index = 0; index < count; ++index) {
-        auto rest = index;
-        for (size_t position = length; position > 0; --position) {
-            characters[position - 1] = alphabet[rest % alphabet.length()];
-            rest /= alphabet.length();
-        }
-        labels.unchecked_append(MUST(String::from_utf8(StringView { characters.data(), characters.size() })));
+    auto append_labels_beginning_with = [&](StringView prefix) {
+        for (auto character : alphabet)
+            labels.append(MUST(String::formatted("{}{}", prefix, character)));
+    };
+    append_labels_beginning_with({});
+    while (labels.size() < count) {
+        auto last_of_the_shortest = labels.size() - 1;
+        while (labels[last_of_the_shortest].bytes().size() > labels.first().bytes().size())
+            --last_of_the_shortest;
+        auto prefix = labels.take(last_of_the_shortest);
+        append_labels_beginning_with(prefix);
     }
+    labels.shrink(count);
+    return labels;
+}
+
+Vector<String> hint_labels_by_size(StringView alphabet, Vector<HintListItem> const& items)
+{
+    struct Sized {
+        size_t index { 0 };
+        i64 area { 0 };
+    };
+    Vector<Sized> by_size;
+    by_size.ensure_capacity(items.size());
+    for (size_t index = 0; index < items.size(); ++index)
+        by_size.unchecked_append({ index, round_to<i64>(items[index].item.width * items[index].item.height) });
+    quick_sort(by_size, [](auto const& a, auto const& b) { return a.area != b.area ? a.area > b.area : a.index < b.index; });
+
+    auto shortest_first = hint_labels(alphabet, items.size());
+    Vector<String> labels;
+    labels.resize(items.size());
+    for (size_t rank = 0; rank < items.size(); ++rank)
+        labels[by_size[rank].index] = move(shortest_first[rank]);
     return labels;
 }
 
