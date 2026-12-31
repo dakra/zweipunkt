@@ -767,7 +767,7 @@ TEST_CASE(renderer_input_method_text_past_the_limit)
     static constexpr auto limit = WebView::ViewImplementation::InputMethodState::MAX_SURROUNDING_TEXT_LENGTH;
     auto report_text = [&](size_t length_before, size_t length_after) {
         auto text = [](size_t length) { return Utf16String::from_utf8(MUST(String::repeated('a', length))); };
-        static_cast<WebContentClientStub&>(*client).did_update_input_method_state(view->page().id(), {}, true, false, 0, 0, text(length_before), text(length_after), Web::HTML::InputMode::Text);
+        static_cast<WebContentClientStub&>(*client).did_update_input_method_state(view->page().id(), {}, true, false, false, 0, 0, text(length_before), text(length_after), Web::HTML::InputMode::Text);
     };
     report_text(limit, limit);
     EXPECT(client->is_open());

@@ -8,7 +8,10 @@
 
 #include <AK/Function.h>
 #include <AK/JsonValue.h>
+#include <AK/Optional.h>
 #include <AK/String.h>
+#include <AK/StringView.h>
+#include <AK/Utf16String.h>
 #include <AK/Vector.h>
 #include <LibGC/Ptr.h>
 #include <LibGC/Root.h>
@@ -89,6 +92,10 @@ String name_of_navigable(Web::HTML::CrossProcessId);
 // Whether the element takes typed text: a mutable textarea, a mutable input of a type with selectable text, or an
 // editing host.
 bool is_text_field(Web::DOM::Element const&);
+// The value of an input, as its value IDL attribute returns it.
+Utf16String input_value(Web::HTML::HTMLInputElement const&);
+// The name of the ARIA role of an element, if it has one.
+Optional<StringView> computed_role_of(Web::DOM::Element const&);
 // Forgets a page that is gone.
 void forget(Web::PageId);
 

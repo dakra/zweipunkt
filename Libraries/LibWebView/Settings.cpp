@@ -366,6 +366,11 @@ bool Settings::force_dark_for_host(StringView host, IsPrivate is_private) const
     return choice.value_or(m_content_settings.enable_force_dark);
 }
 
+void Settings::set_force_dark_enabled(bool enabled)
+{
+    change({ .tag = Tag::ForceDarkEnabled, .force_dark_enabled = { enabled } });
+}
+
 void Settings::set_force_dark_for_host(String const& host, bool enabled, IsPrivate is_private)
 {
     set_force_dark_choice(host, enabled, is_private);

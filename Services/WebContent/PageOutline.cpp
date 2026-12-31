@@ -119,7 +119,7 @@ static bool is_listed_beside_the_tree(Web::DOM::Element const& element)
         return false;
     if (auto style = element.computed_style(); style && style->visibility() != Web::CSS::Visibility::Visible)
         return false;
-    return !first_is_one_of(element.computed_role(), "none"sv, "presentation"sv);
+    return !first_is_one_of(PageHints::computed_role_of(element), "none"sv, "presentation"sv);
 }
 
 // The nodes of the tree of a document, with a node for each element beside the tree that the outline lists, and for
@@ -449,7 +449,7 @@ String name_of(Web::Page& page, Web::DOM::Element& element, u64 first_new_ref)
     element.document().update_layout(Web::DOM::UpdateLayoutReason::InspectAccessibilityTree);
     auto node = element.document().build_accessibility_node_data_of_element(element);
     auto name = normalized(node.name);
-    if (name.is_empty() && !element.first_element_child())
+    if (name.is_empty() && !element.first_child_of_type<Web::DOM::Element>())
         name = normalized(element.text_content().value_or({}).to_utf8());
     if (name.is_empty())
         name = placeholder_of(element);
@@ -502,7 +502,7 @@ JsonValue outline(Web::Page& page, Optional<Utf16String> const& selector, Option
     HashMap<size_t, Web::HTML::CrossProcessId> frames_of_other_processes;
     for (size_t place = 0; place < nodes.size(); ++place) {
         auto* container = as_if<Web::HTML::NavigableContainer>(element_of(nodes[place]));
-        auto content = container ? container->content_navigable() : nullptr;
+        auto content = container ? Web::HTML::content_navigable(*container) : nullptr;
         if (!content)
             continue;
         frames.set(place);
@@ -646,7 +646,7 @@ JsonValue outline(Web::Page& page, Optional<Utf16String> const& selector, Option
         // NB: The tree has no text for the value of an input without a role, as one for a time or for files.
         if (auto const* input = as_if<Web::HTML::HTMLInputElement>(element); input && value.is_empty() && node.role.is_empty()
             && Web::HTML::input_type_state(*input) != Web::HTML::InputTypeState::Password)
-            value = normalized(Web::HTML::input_value(*input).to_utf8());
+            value = normalized(PageHints::input_value(*input).to_utf8());
         if (!value.is_empty()) {
             builder.append(" value="sv);
             append_quoted(builder, value);

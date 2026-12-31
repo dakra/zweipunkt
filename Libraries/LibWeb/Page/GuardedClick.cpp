@@ -202,7 +202,7 @@ static bool hits_target(GuardedClick const& click, DOM::Node const* hit)
         },
         [&](HTML::CrossProcessId frame_id) {
             auto const* container = as_if<HTML::NavigableContainer>(*hit);
-            return container && container->content_navigable() && container->content_navigable()->id() == frame_id;
+            return container && HTML::content_navigable(*container) && HTML::content_navigable(*container)->id() == frame_id;
         });
 }
 

@@ -112,6 +112,7 @@ pub(crate) mod offset_parent;
 pub(crate) mod option;
 pub(crate) mod options_collection;
 pub(crate) mod output;
+pub mod page_access;
 pub(crate) mod parser;
 pub mod pickers;
 pub mod pointer_input;

@@ -11,13 +11,11 @@
 #include <LibWeb/CSS/ComputedValues.h>
 #include <LibWeb/DOM/Document.h>
 #include <LibWeb/DOM/Element.h>
-#include <LibWeb/DOM/NodeList.h>
 #include <LibWeb/DOM/RustFFI.h>
 #include <LibWeb/DOM/ShadowRoot.h>
 #include <LibWeb/DOM/Text.h>
 #include <LibWeb/HTML/AttributeNames.h>
 #include <LibWeb/HTML/EventLoop/EventLoop.h>
-#include <LibWeb/HTML/HTMLDialogElement.h>
 #include <LibWeb/HTML/HTMLInputElement.h>
 #include <LibWeb/HTML/HTMLSelectElement.h>
 #include <LibWeb/HTML/HTMLTextAreaElement.h>
@@ -28,7 +26,6 @@
 #include <LibWeb/Page/EventHandler.h>
 #include <LibWeb/Page/GuardedClick.h>
 #include <LibWeb/Page/Page.h>
-#include <LibWeb/WebDriver/ElementLocationStrategies.h>
 #include <LibWebCommon/Page/Screenshot.h>
 #include <WebContent/PageElements.h>
 #include <WebContent/PageHints.h>
@@ -96,7 +93,7 @@ static bool has_a_picked_value(Web::HTML::HTMLInputElement const& input)
 static JsonValue pick(Web::HTML::HTMLInputElement& input, Utf16String const& text)
 {
     using Type = Web::HTML::InputTypeState;
-    if (!static_cast<Web::HTML::FormAssociatedElement const&>(input).is_mutable())
+    if (!Web::HTML::is_mutable(input))
         return answer("read_only"sv);
     focus(input);
     if (auto type = Web::HTML::input_type_state(input); type == Type::Color) {
@@ -104,16 +101,16 @@ static JsonValue pick(Web::HTML::HTMLInputElement& input, Utf16String const& tex
         auto color = Gfx::Color::from_string(text.to_utf8());
         if (!color.has_value() || color->alpha() != 255)
             return answer("not_taken"sv);
-        Web::DOM::RustFFI::rust_html_input_did_pick_color(&input, color->to_utf16_string_without_alpha().into_raw(), true);
+        Web::DOM::RustFFI::rust_page_pick_color(&input, color->to_utf16_string_without_alpha().into_raw());
     } else if (type == Type::Range) {
         auto number = text.to_number<double>();
         if (!number.has_value() || !isfinite(*number))
             return answer("not_taken"sv);
         Web::HTML::input_set_slider_value_from_user(input, *number);
     } else {
-        Web::DOM::RustFFI::rust_html_input_date_picker_closed(&input, true, Utf16String { text }.into_raw());
+        Web::DOM::RustFFI::rust_page_pick_date(&input, Utf16String { text }.into_raw());
         // NB: A text that is no value of an input for a date or a time leaves it without one.
-        if (Web::HTML::input_value(input).is_empty() && !text.is_empty())
+        if (PageHints::input_value(input).is_empty() && !text.is_empty())
             return answer("not_taken"sv);
     }
     return answer("done"sv);
@@ -208,13 +205,13 @@ static void for_each_frame_of(Web::DOM::Document& document, Function<void(Web::H
     Vector<GC::Root<Web::HTML::NavigableContainer>> frames;
     document.for_each_shadow_including_inclusive_descendant([&](Web::DOM::Node& node) {
         auto* container = as_if<Web::HTML::NavigableContainer>(node);
-        if (container && container->content_navigable())
+        if (container && Web::HTML::content_navigable(*container))
             frames.append(GC::make_root(*container));
         return Web::TraversalDecision::Continue;
     });
     for (auto& frame : frames) {
         callback(*frame);
-        auto* navigable = as_if<Web::HTML::LocalNavigable>(frame->content_navigable().ptr());
+        auto* navigable = as_if<Web::HTML::LocalNavigable>(Web::HTML::content_navigable(*frame).ptr());
         if (auto frame_document = navigable ? navigable->active_document() : nullptr)
             for_each_frame_of(*frame_document, callback);
     }
@@ -227,7 +224,7 @@ static void place(Web::HTML::NavigableContainer& frame)
     for (GC::Ptr<Web::DOM::Element> around = frame; around; around = frame_around(*around))
         around->document().update_layout(Web::DOM::UpdateLayoutReason::Debugging);
     Web::Layout::ForcedReadScope read { frame.document() };
-    frame.report_content_navigable_viewport_rect(read);
+    Web::HTML::report_content_navigable_viewport_rect(frame, read);
 }
 
 enum class WithFrames : u8 {
@@ -244,11 +241,11 @@ static void add_trees_of(Web::DOM::Document& document, Vector<GC::Root<Web::DOM:
     Vector<GC::Root<Web::DOM::Document>> documents_of_frames;
     document.for_each_shadow_including_inclusive_descendant([&](Web::DOM::Node& node) {
         if (auto* shadow_root = as_if<Web::DOM::ShadowRoot>(node)) {
-            if (shadow_root->is_user_agent_internal())
+            if (Web::DOM::is_user_agent_internal(*shadow_root))
                 return Web::TraversalDecision::SkipChildrenAndContinue;
             trees.append(GC::make_root<Web::DOM::ParentNode>(*shadow_root));
         } else if (auto* container = as_if<Web::HTML::NavigableContainer>(node); container && with_frames == WithFrames::Yes) {
-            auto* navigable = as_if<Web::HTML::LocalNavigable>(container->content_navigable().ptr());
+            auto* navigable = as_if<Web::HTML::LocalNavigable>(Web::HTML::content_navigable(*container).ptr());
             if (auto frame_document = navigable ? navigable->active_document() : nullptr)
                 documents_of_frames.append(GC::make_root(*frame_document));
         }
@@ -263,14 +260,18 @@ static Found find_in(Vector<GC::Root<Web::DOM::ParentNode>> const& trees, size_t
 {
     auto has_a_match = false;
     for (size_t place = 0; place < trees.size(); ++place) {
-        auto matches = Web::WebDriver::invoke_location_strategy(Web::WebDriver::LocationStrategy::CssSelector, *trees[place], selector.to_utf8());
-        if (matches.is_error())
+        Vector<GC::Root<Web::DOM::Element>> matches;
+        auto is_valid = Web::DOM::RustFFI::rust_page_query_selector_all(trees[place].ptr(), Utf16String { selector }.into_raw(), &matches, [](void* matches, Web::DOM::Node* match) {
+            static_cast<Vector<GC::Root<Web::DOM::Element>>*>(matches)->append(GC::make_root(static_cast<Web::DOM::Element&>(*match)));
+        });
+        if (!is_valid)
             return { nullptr, "bad_selector"sv };
-        has_a_match |= matches.value()->length() != 0;
-        for (u32 index = 0; place < first_hidden_tree && index < matches.value()->length(); ++index) {
-            auto* match = as_if<Web::DOM::Element>(const_cast<Web::DOM::Node&>(*matches.value()->item(index)));
-            if (match && shows(*match))
-                return { match };
+        has_a_match |= !matches.is_empty();
+        if (place >= first_hidden_tree)
+            continue;
+        for (auto const& match : matches) {
+            if (shows(*match))
+                return { match.ptr() };
         }
     }
     return { nullptr, has_a_match ? "hidden"sv : "missing"sv };
@@ -389,13 +390,13 @@ static GC::Ptr<Web::DOM::Element> element_around(Web::DOM::Element& element)
 
 static bool is_dialog(Web::DOM::Element const& element)
 {
-    auto role = element.computed_role();
+    auto role = PageHints::computed_role_of(element);
     return role == "dialog"sv || role == "alertdialog"sv;
 }
 
 static GC::Ptr<Web::DOM::Element> modal_dialog_of(Web::DOM::Document const& document)
 {
-    auto* dialog = const_cast<Web::HTML::HTMLElement*>(Web::HTML::HTMLElement::blocking_modal_dialog(document));
+    auto* dialog = as_if<Web::DOM::Element>(Web::DOM::RustFFI::rust_page_blocking_modal_dialog(&document));
     return dialog && shows(*dialog) ? dialog : nullptr;
 }
 
@@ -423,13 +424,13 @@ static AroundHit around_hit(Web::DOM::Node& hit, Web::DOM::Element const& covere
         element = hit.flat_tree_parent_element();
     for (; element && !around_covered.contains(element.ptr()); element = element_around(*element)) {
         auto shadow_root = element->containing_shadow_root();
-        if ((shadow_root && shadow_root->is_user_agent_internal()) || !PageHints::has_a_box(*element) || !shows(*element))
+        if ((shadow_root && Web::DOM::is_user_agent_internal(*shadow_root)) || !PageHints::has_a_box(*element) || !shows(*element))
             continue;
         if (!around.innermost)
             around.innermost = element;
         if (!around.innermost_dialog && is_dialog(*element))
             around.innermost_dialog = element;
-        if (auto const* container = as_if<Web::HTML::NavigableContainer>(*element); container && container->content_navigable())
+        if (auto const* container = as_if<Web::HTML::NavigableContainer>(*element); container && Web::HTML::content_navigable(*container))
             frame = element;
         around.outermost = element;
     }
@@ -475,17 +476,17 @@ static GC::Ptr<Web::DOM::Element> cover_over(Web::DOM::Element& covered, Web::DO
     auto area = backdrop->rect.intersected(viewport);
     if (!fills_most_of(area, viewport))
         return cover.outermost_or_frame;
-    auto is_empty = !cover.innermost->first_element_child();
+    auto is_empty = !cover.innermost->first_child_of_type<Web::DOM::Element>();
     GC::Ptr<Web::DOM::Element> on_backdrop;
     for (auto point : PageHints::points_to_try(area)) {
         auto hit_on_backdrop = Web::node_hit_from_local_root(backdrop->root, point);
         auto on_top = hit_on_backdrop ? around_hit(*hit_on_backdrop, covered, around_covered) : AroundHit {};
         if (on_top.innermost_dialog && (is_empty || on_top.outermost == cover.outermost))
             return on_top.innermost_dialog;
-        if (!on_backdrop && on_top.outermost && (on_top.outermost->first_element_child() || is<Web::HTML::NavigableContainer>(*on_top.outermost)))
+        if (!on_backdrop && on_top.outermost && (on_top.outermost->first_child_of_type<Web::DOM::Element>() || is<Web::HTML::NavigableContainer>(*on_top.outermost)))
             on_backdrop = on_top.outermost_or_frame;
     }
-    return on_backdrop && !cover.outermost->first_element_child() ? on_backdrop : cover.outermost_or_frame;
+    return on_backdrop && !cover.outermost->first_child_of_type<Web::DOM::Element>() ? on_backdrop : cover.outermost_or_frame;
 }
 
 GC::Ptr<Web::DOM::Element> cover_of_page(Web::Page& page)
@@ -530,7 +531,7 @@ GC::Ptr<Web::DOM::Element> cover_of_page(Web::Page& page)
     //     as a link for a screen reader or a transparent input, does not count as covered.
     auto is_seen_without = [&](Web::DOM::Element& element) {
         auto place = PageHints::rect_in_local_root(element);
-        if (!place.has_value() || place->rect.width() < 3 || place->rect.height() < 3 || !element.check_visibility({ .opacity_property = true, .visibility_property = true }))
+        if (!place.has_value() || place->rect.width() < 3 || place->rect.height() < 3 || !Web::DOM::RustFFI::rust_page_is_visible(&element, true))
             return false;
         for (GC::Ptr<Web::DOM::Element> around = element; around; around = element_around(*around)) {
             if (covers.contains(around.ptr()))
@@ -762,12 +763,12 @@ JsonValue act(Web::Page& page, StringView action, Utf16String const& selector, O
                 if (!document)
                     continue;
                 for_each_frame_of(*document, [&](Web::HTML::NavigableContainer& container) {
-                    if (is<Web::HTML::LocalNavigable>(*container.content_navigable()))
+                    if (is<Web::HTML::LocalNavigable>(*Web::HTML::content_navigable(container)))
                         return;
                     if (shows(container))
                         place(container);
                     else
-                        hidden.must_append(PageHints::name_of_navigable(container.content_navigable()->id()));
+                        hidden.must_append(PageHints::name_of_navigable(Web::HTML::content_navigable(container)->id()));
                 });
             }
         }
