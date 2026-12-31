@@ -1591,6 +1591,56 @@ void ZweipunktWebView::toggle_force_dark(JsonObject const& object)
     send(answer);
 }
 
+void ZweipunktWebView::toggle_content_blocking(JsonObject const& object)
+{
+    auto request = echoed(object, "request"sv);
+    auto scope = object.get_string("scope"sv).value_or({});
+    auto& application = Application::the();
+    auto& settings = Application::settings();
+    auto site = content_blocking_snapshot().site;
+    if (scope == "all"sv) {
+        if (Application::browser_options().enable_content_blocker == EnableContentBlocker::No) {
+            send_error("the server was started with --disable-content-blocker"sv, move(request));
+            return;
+        }
+        settings.set_content_blocker_enabled(!settings.content_blocker_enabled());
+        if (settings.content_blocker_enabled()) {
+            for (auto const& list : settings.content_blocker_lists()) {
+                if (list.enabled)
+                    application.download_content_blocker_list_if_needed({}, list.identifier);
+            }
+        }
+    } else if (scope == "site"sv) {
+        if (!site.has_value()) {
+            send_error("the page has no site"sv, move(request));
+            return;
+        }
+        // The settings are those of the profile, which would keep the site of a private page.
+        if (is_private() == IsPrivate::Yes) {
+            send_error("a private page has no content blocking setting for its site"sv, move(request));
+            return;
+        }
+        if (application.content_blocking_enabled()) {
+            if (auto result = settings.set_content_blocker_enabled_for_site(*site, !settings.content_blocker_enabled_for_site(*site)); result.is_error()) {
+                send_error(ByteString::formatted("{}", result.error()), move(request));
+                return;
+            }
+        }
+    } else {
+        send_error("toggle_content_blocking needs scope all or site"sv, move(request));
+        return;
+    }
+
+    auto answer = message("content_blocking"sv);
+    answer.set("request"sv, move(request));
+    answer.set("all"sv, application.content_blocking_enabled());
+    if (site.has_value())
+        answer.set("site"sv, settings.content_blocker_enabled_for_site(*site));
+    answer.set("host"sv, wire_text(site.value_or({})));
+    answer.set("filters"sv, application.has_content_blocking_rules());
+    send(answer);
+}
+
 void ZweipunktWebView::handle_message(StringView type, JsonObject const& object)
 {
     if (type == "frame_ack"sv) {
@@ -1649,6 +1699,8 @@ void ZweipunktWebView::handle_message(StringView type, JsonObject const& object)
             send_error("zoom needs op in, out or reset"sv);
     } else if (type == "toggle_force_dark"sv) {
         toggle_force_dark(object);
+    } else if (type == "toggle_content_blocking"sv) {
+        toggle_content_blocking(object);
     } else if (type == "find"sv) {
         handle_find(object);
     } else if (type == "find_step"sv) {

@@ -422,6 +422,7 @@ private:
     void request_cookies(JsonObject const&);
     void set_cookies(JsonObject const&);
     void toggle_force_dark(JsonObject const&);
+    void toggle_content_blocking(JsonObject const&);
     void handle_mouse(JsonObject const&);
     void handle_key(JsonObject const&);
     void handle_history(JsonObject const&);

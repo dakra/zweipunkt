@@ -120,6 +120,7 @@ struct SearchEngine;
 struct UpdateCheckResult;
 struct WebContentOptions;
 class WebContentPage;
+class ZweipunktWebView;
 
 enum class AllowPOST : u8;
 enum class IsPrivate : u8;

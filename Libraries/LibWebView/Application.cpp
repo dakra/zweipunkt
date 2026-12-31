@@ -5133,7 +5133,7 @@ void Application::update_content_blocker_lists(Badge<SettingsUI>)
     start_content_blocker_list_update(ContentBlockerListUpdateTrigger::UserInitiated);
 }
 
-void Application::download_content_blocker_list_if_needed(Badge<Application, SettingsUI>, StringView identifier)
+void Application::download_content_blocker_list_if_needed(Badge<Application, SettingsUI, ZweipunktWebView>, StringView identifier)
 {
     if (content_blocker_list_last_updated_at(identifier).has_value())
         return;
