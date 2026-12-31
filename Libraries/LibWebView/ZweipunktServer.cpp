@@ -13,6 +13,7 @@
 #include <LibFileSystem/FileSystem.h>
 #include <LibGfx/Palette.h>
 #include <LibGfx/SystemTheme.h>
+#include <LibURL/Parser.h>
 #include <LibWebView/Application.h>
 #include <LibWebView/BrowsingSession.h>
 #include <LibWebView/FaviconStore.h>
@@ -116,6 +117,7 @@ ZweipunktServer::ZweipunktServer(Core::AnonymousBuffer theme, NonnullOwnPtr<Zwei
     : m_theme(move(theme))
     , m_transport(move(transport))
     , m_history_store(move(history_store))
+    , m_history_page(*m_history_store)
     , m_maximum_views(options.zweipunkt_maximum_views.value_or(default_maximum_views))
     , m_has_control_cookies(options.zweipunkt_control_cookies)
     , m_frame_turns(frame_bytes_budget)
@@ -458,6 +460,23 @@ void ZweipunktServer::handle_request_browsing_history(JsonObject const& message)
     send(answer);
 }
 
+void ZweipunktServer::handle_remove_browsing_history(JsonObject const& message)
+{
+    auto request = echoed(message, "request"sv);
+    auto text = message.get_string("url"sv);
+    auto url = text.has_value() ? URL::Parser::basic_parse(*text) : OptionalNone {};
+    if (!url.has_value()) {
+        send_error({}, "remove_browsing_history needs a url"sv, move(request));
+        return;
+    }
+    m_history_store->remove_entry_for_url(*url);
+
+    JsonObject answer;
+    answer.set("type"sv, "browsing_history_removed"sv);
+    answer.set("request"sv, move(request));
+    send(answer);
+}
+
 void ZweipunktServer::client_went_away()
 {
     m_client = {};
@@ -731,6 +750,10 @@ void ZweipunktServer::handle_control(JsonObject const& message)
         handle_request_browsing_history(message);
         return;
     }
+    if (*type == "remove_browsing_history"sv) {
+        handle_remove_browsing_history(message);
+        return;
+    }
     if (*type == "request_views"sv) {
         handle_request_views(message);
         return;
@@ -1002,6 +1025,7 @@ JsonObject ZweipunktServer::welcome() const
     features.must_append("authentication"sv);
     features.must_append("shm_ring"sv);
     features.must_append("audio"sv);
+    features.must_append("history_removal"sv);
     welcome.set("features"sv, move(features));
     welcome.set("max_views"sv, static_cast<u64>(m_maximum_views));
     return welcome;

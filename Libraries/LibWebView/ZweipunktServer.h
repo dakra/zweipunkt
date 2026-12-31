@@ -23,6 +23,7 @@
 #include <LibWebView/HistoryStore.h>
 #include <LibWebView/Options.h>
 #include <LibWebView/ZweipunktFrameTurns.h>
+#include <LibWebView/ZweipunktHistoryPage.h>
 #include <LibWebView/ZweipunktTransport.h>
 
 namespace WebView {
@@ -141,6 +142,7 @@ private:
     void handle_download_command(StringView type, JsonObject const&);
 
     void handle_request_browsing_history(JsonObject const&);
+    void handle_remove_browsing_history(JsonObject const&);
     void handle_set_color_scheme(JsonObject const&);
 
     ZweipunktWebView* view_with_id(Optional<u32>);
@@ -160,6 +162,7 @@ private:
     NonnullOwnPtr<ZweipunktTransport> m_transport;
     // NB: The views record their visits here until they are destroyed.
     NonnullOwnPtr<HistoryStore> m_history_store;
+    ZweipunktHistoryPage m_history_page;
     size_t m_maximum_views { default_maximum_views };
     // Whether control connections can read and set cookies.
     bool m_has_control_cookies { false };

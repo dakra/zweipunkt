@@ -171,7 +171,7 @@ elseif (LINUX)
 endif()
 
 if (NOT WIN32)
-    list(APPEND SOURCES TerminalWebView.cpp ZweipunktFrameEncoder.cpp ZweipunktFrameTurns.cpp ZweipunktProtocol.cpp ZweipunktServer.cpp ZweipunktTransport.cpp ZweipunktWebView.cpp)
+    list(APPEND SOURCES TerminalWebView.cpp ZweipunktFrameEncoder.cpp ZweipunktFrameTurns.cpp ZweipunktHistoryPage.cpp ZweipunktProtocol.cpp ZweipunktServer.cpp ZweipunktTransport.cpp ZweipunktWebView.cpp)
 else()
     list(APPEND SOURCES CrashReportWindows.cpp HelperOutputRelay.cpp MediaSessionPlatformBackendWindows.cpp ZoneIdentifierWindows.cpp)
 endif()

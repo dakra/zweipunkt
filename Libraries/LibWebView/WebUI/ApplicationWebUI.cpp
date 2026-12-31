@@ -57,6 +57,14 @@ void ApplicationWebUI::received_message(String name, JsonValue data)
         callbacks().on_message(m_id, move(name), move(data));
 }
 
+ViewImplementation* ApplicationWebUI::view() const
+{
+    if (!has_client())
+        return nullptr;
+    auto* page = client().page(page_id());
+    return page ? page->view_if_exists() : nullptr;
+}
+
 bool ApplicationWebUI::consume_user_activation()
 {
     if (!has_client())

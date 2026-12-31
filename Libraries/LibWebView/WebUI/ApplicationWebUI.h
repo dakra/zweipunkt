@@ -32,6 +32,9 @@ public:
 
     void send_to_page(String const& name, JsonValue const& data);
 
+    // The view that shows the page, if there still is one.
+    ViewImplementation* view() const;
+
     // NB: Some actions of a page, such as opening a download, need the user's own click in it.
     bool consume_user_activation();
 
