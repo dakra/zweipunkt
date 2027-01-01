@@ -1,0 +1,10 @@
+first: needle 1
+next: needle 2
+next: needle 4
+next: needle 3
+next: needle 1
+next: needle 2
+same search: needle 2
+other search: needle 1
+next: needle 2
+case-sensitive search: needle 1

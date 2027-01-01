@@ -1,0 +1,66 @@
+<!DOCTYPE html>
+<input value="needle 1">
+<p id="text">needle 2</p>
+<iframe srcdoc="<p>needle 3</p>"></iframe>
+<p>needle 4</p>
+<script src="include.js"></script>
+<script>
+    asyncTest(done => {
+        const input = document.querySelector("input");
+        const iframe = document.querySelector("iframe");
+        const nextMatch = () => {
+            input.setSelectionRange(0, 0);
+            getSelection().removeAllRanges();
+            iframe.contentDocument.getSelection().removeAllRanges();
+            internals.findInPageNextMatch();
+            internals.findInPageEnd();
+            return selected();
+        };
+        const selected = () => {
+            if (input.selectionStart !== input.selectionEnd)
+                return input.value;
+            for (const selection of [getSelection(), iframe.contentDocument.getSelection()]) {
+                if (!selection.isCollapsed)
+                    return selection.anchorNode.data;
+            }
+            return "nothing";
+        };
+        const run = () => {
+            // The output holds the string searched for, so it is written last.
+            const lines = [];
+
+            // Nothing is selected in the document when a step takes the search up again, as after a match in a text
+            // control or a nested document.
+            internals.findInPage("needle");
+            internals.findInPageEnd();
+            lines.push(`first: ${selected()}`);
+            for (let i = 0; i < 5; ++i)
+                lines.push(`next: ${nextMatch()}`);
+
+            // The same search goes on from there as well, and another one starts over.
+            getSelection().removeAllRanges();
+            internals.findInPage("needle");
+            internals.findInPageEnd();
+            lines.push(`same search: ${selected()}`);
+            getSelection().removeAllRanges();
+            iframe.contentDocument.getSelection().removeAllRanges();
+            input.setSelectionRange(0, 0);
+            internals.findInPage("needl");
+            internals.findInPageEnd();
+            lines.push(`other search: ${selected()}`);
+
+            // So does one that tells upper from lower case, which can have other matches.
+            lines.push(`next: ${nextMatch()}`);
+            getSelection().removeAllRanges();
+            internals.findInPage("needl", false, true);
+            internals.findInPageEnd();
+            lines.push(`case-sensitive search: ${selected()}`);
+            lines.forEach(line => println(line));
+            done();
+        };
+        if (document.readyState === "complete")
+            run();
+        else
+            window.addEventListener("load", run, { once: true });
+    });
+</script>

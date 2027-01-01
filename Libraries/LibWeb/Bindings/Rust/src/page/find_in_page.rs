@@ -178,6 +178,9 @@ pub(crate) struct FindInPage {
     last_url: RefCell<String>,
     #[gc(untraced = "it holds weak references only")]
     active_match_document: RefCell<Option<WeakCppDocument>>,
+    /// The document whose match at match_index was active when the search ended.
+    #[gc(untraced = "it holds weak references only")]
+    former_active_match_document: RefCell<Option<WeakCppDocument>>,
     #[gc(untraced = "it holds weak references only")]
     highlighted_documents: RefCell<Vec<WeakCppDocument>>,
     #[gc(untraced = "it holds weak references only")]
@@ -309,9 +312,19 @@ impl FindInPage {
             find_in_page::clear_selection(cx, document.cell());
         }
 
+        // The end of a search selects the active match, but not where find carries on from when it is in a text control or
+        // in a document that the user is not in. The same search then carries on from its index.
+        let carries_on_from_former_active_match = search_start.is_none()
+            && Self::weak_document(&self.former_active_match_document)
+                .is_some_and(|document| document.is_fully_active())
+            && self.last_query.borrow().as_ref().is_some_and(|last_query| {
+                last_query.string == query.string && last_query.is_case_sensitive == query.is_case_sensitive
+            });
+        self.set_weak_document(&self.former_active_match_document, None);
+
         let mut all_matches = Vec::new();
-        let mut should_update_match_index = false;
-        let mut active_match_is_still_a_match = false;
+        let mut should_update_match_index = carries_on_from_former_active_match;
+        let mut active_match_is_still_a_match = carries_on_from_former_active_match;
         let search_start_document = search_start.map(document_of);
         let has_active_query = self.last_query.borrow().is_some();
         let string = query.string.to_utf16();
@@ -341,11 +354,18 @@ impl FindInPage {
                     self.match_index
                         .set(new_match_index.unwrap_or(matches.len()) + all_matches.len());
                 }
-            } else if is_same_document(documents.active.as_ref(), Some(&document)) {
+            } else if !carries_on_from_former_active_match
+                && is_same_document(documents.active.as_ref(), Some(&document))
+            {
                 self.match_index.set(all_matches.len());
             }
 
             all_matches.append(&mut matches);
+        }
+        if carries_on_from_former_active_match {
+            // The page can have fewer matches by now.
+            let last_index = all_matches.len().saturating_sub(1);
+            self.match_index.set(self.match_index.get().min(last_index));
         }
 
         if let Some(active_document) = &documents.active
@@ -434,6 +454,7 @@ impl FindInPage {
         let active_match = self.active_match();
         self.set_active_match(None);
         if let Some(active_match) = active_match {
+            self.set_weak_document(&self.former_active_match_document, Some(&document_of(&active_match)));
             find_in_page::select_former_active_match(on_main_thread(), &active_match);
         }
     }
@@ -663,6 +684,7 @@ pub extern "C" fn web_page_find_in_page_create(page: &LentCppCell<cpp_class::Cel
             last_query: RefCell::new(None),
             last_url: RefCell::new(String::new()),
             active_match_document: RefCell::new(None),
+            former_active_match_document: RefCell::new(None),
             highlighted_documents: RefCell::new(Vec::new()),
             dimmed_document: RefCell::new(None),
             dim_fade_document: RefCell::new(None),
