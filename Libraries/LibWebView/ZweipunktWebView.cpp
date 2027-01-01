@@ -1067,7 +1067,7 @@ void ZweipunktWebView::update_visibility()
         stop_sending_frame();
     release_hidden_frame_buffers();
     update_mute_state();
-    // NB: The pages of a view with an owner may capture while a client shows the view.
+    // NB: The pages of a view with an owner may capture while the user of a client acts on the view.
     if (m_owner.has_value()) {
         traversable().for_each_hosting_page([](WebContentPage& page) {
             page.client().update_capture_permissions();
@@ -1111,7 +1111,7 @@ void ZweipunktWebView::release_shared_memory()
 
 bool ZweipunktWebView::reaches_a_listener() const
 {
-    return m_client_knows_view && m_server.client_plays_audio() && is_shown_to_a_user();
+    return m_client_knows_view && m_server.client_plays_audio() && (!m_owner.has_value() || is_visible_to_client());
 }
 
 void ZweipunktWebView::update_mute_state()
@@ -1483,9 +1483,9 @@ void ZweipunktWebView::handle_frame_ack(JsonObject const& ack)
 
 void ZweipunktWebView::set_viewport(JsonObject const& object)
 {
-    // The client sizes the views that it shows, to the windows of its user.
+    // The client sizes the views that it shows, to the windows of its user, but for those that it only observes.
     auto request = echoed(object, "request"sv);
-    if (ZweipunktServer::control_connection_of(request).has_value() && is_visible_to_client()) {
+    if (ZweipunktServer::control_connection_of(request).has_value() && is_used_by_client()) {
         send_error("the client shows the view and gives it its size"sv, move(request));
         return;
     }
@@ -1697,6 +1697,7 @@ void ZweipunktWebView::handle_message(StringView type, JsonObject const& object)
         set_cookies(object);
     } else if (type == "set_visibility"sv) {
         m_visible_to_client = object.get_bool("visible"sv).value_or(true);
+        m_observed_by_client = m_owner.has_value() && object.get_bool("observe"sv).value_or(false);
         update_visibility();
         ask_client_what_is_open();
     } else if (type == "set_muted"sv) {
@@ -1704,7 +1705,9 @@ void ZweipunktWebView::handle_message(StringView type, JsonObject const& object)
         update_mute_state();
     } else if (type == "set_focus"sv) {
         auto focused = object.get_bool("focused"sv).value_or(true);
-        set_has_system_focus(focused);
+        // NB: A program works on the page of a view with an owner wherever the focus of the user is.
+        if (focused || !m_owner.has_value())
+            set_has_system_focus(focused);
         if (focused)
             resend_input_method_state();
     } else if (type == "load"sv) {
@@ -4329,12 +4332,12 @@ void ZweipunktWebView::close_pending_dialog(bool accepted, Optional<Utf16String>
 }
 
 // A dialog is for whoever can answer it. What else the page of a view with an owner asks came of what a program did
-// there, so the client is asked only while it shows the view.
+// there, so the client is asked only while its user acts on the view.
 bool ZweipunktWebView::asks_client(RequestKind kind) const
 {
     if (kind == RequestKind::Authentication && !m_server.client_asks_for_credentials())
         return false;
-    return kind == RequestKind::Dialog || !m_owner.has_value() || is_visible_to_client();
+    return kind == RequestKind::Dialog || !m_owner.has_value() || is_used_by_client();
 }
 
 // Sends the client what the page asks and the client has yet to be asked: all of it when the client connects, and

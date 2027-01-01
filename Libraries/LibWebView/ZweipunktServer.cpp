@@ -644,8 +644,8 @@ ZweipunktWebView& ZweipunktServer::create_view(Web::DevicePixelSize size, double
 
 ZweipunktWebView* ZweipunktServer::open_view(Badge<ZweipunktWebView>, ZweipunktWebView& opener, IsPrivate is_private, Optional<CanonicalTraversable&> traversable)
 {
-    // The window of a view that no client is shown is hidden as that view is, and no client has to take it.
-    auto is_hidden = !opener.is_visible_to_client();
+    // The window of a view that no client is shown, or that one only observes, is hidden, and no client has to take it.
+    auto is_hidden = !opener.is_used_by_client();
     Optional<String> refusal;
     if (!is_hidden && !m_client.takes_popups)
         refusal = "the client takes no windows that pages open"_string;
@@ -1027,6 +1027,7 @@ JsonObject ZweipunktServer::welcome() const
     features.must_append("audio"sv);
     features.must_append("history_removal"sv);
     features.must_append("mute"sv);
+    features.must_append("observe"sv);
     welcome.set("features"sv, move(features));
     welcome.set("max_views"sv, static_cast<u64>(m_maximum_views));
     return welcome;
