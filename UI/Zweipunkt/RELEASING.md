@@ -4,8 +4,13 @@ A release has an archive for macOS on arm64 and one for Linux on x86_64, each wi
 the licences of its libraries ask for. `Meta/package-zweipunkt.py` makes both.
 
 The branch `zweipunkt` is based on the tag of a release of Ladybird, not on its `master`. A release branch of Ladybird
-leaves `master` some days before the tag, so the branch can need changes to code that only `master` has. For a newer
-release of Ladybird, before the steps below:
+leaves `master` some days before the tag, so the branch can need changes to code that only `master` has.
+
+`tools/release-server.py` of [ladybird.el](https://github.com/dakra/ladybird.el) does this from a Mac, with a Linux
+machine that it reaches with ssh, and its `--help` names the steps. It needs no pushed commit. What it leaves to you is
+a new `ZWEIPUNKT_VERSION`, the commits and the release itself, for which it prints the commands.
+
+By hand, for a newer release of Ladybird, before the numbered steps:
 
 ```bash
 git fetch https://github.com/LadybirdBrowser/ladybird tag OLD_TAG tag NEW_TAG
@@ -42,9 +47,8 @@ with `./Meta/ladybird.py build`, as `ninja` alone does not update the libraries 
    docker run --rm -it -u "$(id -u):$(id -g)" -e HOME=/tmp -v "$PWD:/zweipunkt" -w /zweipunkt zweipunkt-builder
    ```
 
-5. Unpack both archives somewhere else and run `tools/checks/run.sh` of
-   [ladybird.el](https://github.com/dakra/ladybird.el) with them, `LADYBIRD` being the path of `bin/zweipunkt`. On
-   Linux the geolocation step of `t8` fails, as the server has no source of locations there.
+5. Unpack both archives somewhere else and run `tools/checks/run.sh` of ladybird.el with them, `LADYBIRD` being the path
+   of `bin/zweipunkt`.
 
 6. Make the release from a directory with the four archives. `COMMIT` is the full hash, and the notes name the release of
    Ladybird that `zweipunkt --version` prints:
